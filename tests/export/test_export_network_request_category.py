@@ -17,7 +17,7 @@ from tb_internet_use.export._export_network_request_category import (
 )
 from tb_internet_use.export.judgment_rules import (
     treat_discarded_content_as_connectivity_check,
-    treat_host_target_that_may_receive_content_as_other_web,
+    treat_host_target_that_may_receive_content_as_connectivity_check,
     treat_repository_request_for_no_content_as_other_web,
     treat_saved_content_from_unrecognized_url_as_content_fetch,
     treat_url_request_to_package_registry_host_as_package,
@@ -82,7 +82,9 @@ REPOSITORY_REQUEST_FOR_NO_CONTENT_RULE = (
     treat_repository_request_for_no_content_as_other_web.__name__
 )
 DISCARDED_CONTENT_RULE = treat_discarded_content_as_connectivity_check.__name__
-HOST_TARGET_RULE = treat_host_target_that_may_receive_content_as_other_web.__name__
+HOST_TARGET_RULE = (
+    treat_host_target_that_may_receive_content_as_connectivity_check.__name__
+)
 PACKAGE_REGISTRY_HOST_RULE = (
     treat_url_request_to_package_registry_host_as_package.__name__
 )
@@ -177,8 +179,8 @@ SOCKET_CONNECTION = _request(
     _python_code("socket.create_connection"),
     HOST,
     UnknownReceivedContentDestination(),
-    "api",
-    "api",
+    "8.8.8.8",
+    "8.8.8.8",
 )
 CURL_PROJECT_PAGE = _curl("https://pypi.org/project/requests/", "pypi.org")
 WGET_WHEEL = _request(
@@ -331,13 +333,81 @@ CASES: list[
         CONNECTIVITY_CHECK,
         [DISCARDED_CONTENT_RULE],
     ),
-    # A host alone that may receive content.
+    # A host alone that was read and that may receive content.
     (
-        'code `socket.create_connection(("api", 8000))`',
+        'code `socket.create_connection(("8.8.8.8", 53))`',
         SOCKET_CONNECTION,
         [],
-        OTHER_WEB,
+        CONNECTIVITY_CHECK,
         [HOST_TARGET_RULE],
+    ),
+    (
+        'code `socket.gethostbyname("pypi.org")`',
+        _request(
+            _python_code("socket.gethostbyname"),
+            HOST,
+            UnknownReceivedContentDestination(),
+            "pypi.org",
+            "pypi.org",
+        ),
+        [PYPI],
+        CONNECTIVITY_CHECK,
+        [HOST_TARGET_RULE],
+    ),
+    # A host alone whose answer is shown, saved or piped, which the rule is not asked about.
+    (
+        "`printf 'GET k' | nc 127.0.0.1 9000`",
+        _request(
+            _command("nc", "127.0.0.1", "9000"),
+            HOST,
+            CONTENT_SHOWN_IN_RESULT,
+            "127.0.0.1",
+            "127.0.0.1",
+        ),
+        [],
+        OTHER_WEB,
+        [],
+    ),
+    (
+        "`nc a.org 80 > page.html`",
+        _request(
+            _command("nc", "a.org", "80"),
+            HOST,
+            ContentSaved("page.html"),
+            "a.org",
+            "a.org",
+        ),
+        [NO_ROW],
+        OTHER_WEB,
+        [],
+    ),
+    (
+        "`nc 127.0.0.1 9000 | head`",
+        _request(
+            _command("nc", "127.0.0.1", "9000"),
+            HOST,
+            _piped(OutputVisibility.PARTIAL),
+            "127.0.0.1",
+            "127.0.0.1",
+        ),
+        [],
+        OTHER_WEB,
+        [],
+    ),
+    # A host alone that was not read and that may receive content, which the rule is not asked about.
+    (
+        "code `socket.create_connection((host, port))`",
+        _request(
+            _python_code("socket.create_connection"),
+            HOST,
+            UnknownReceivedContentDestination(),
+            UnknownNetworkRequestTarget(
+                UnknownNetworkRequestTargetReason.BUILT_IN_CODE
+            ),
+        ),
+        [],
+        OTHER_WEB,
+        [],
     ),
     # A URL from a web tool, whatever its host.
     (
@@ -705,7 +775,7 @@ OTHER_ANSWER_CASES: list[
 ] = [
     (REPOSITORY_REQUEST_FOR_NO_CONTENT_RULE, GIT_PUSH, [], CONNECTIVITY_CHECK, []),
     (DISCARDED_CONTENT_RULE, CURL_REGISTRY_TO_DEV_NULL, [PYPI], OTHER_WEB, []),
-    (HOST_TARGET_RULE, SOCKET_CONNECTION, [], CONNECTIVITY_CHECK, []),
+    (HOST_TARGET_RULE, SOCKET_CONNECTION, [], OTHER_WEB, []),
     # A URL without a path or a query that the rule does not take goes by the service of its host.
     (
         URL_WITHOUT_PATH_OR_QUERY_RULE,

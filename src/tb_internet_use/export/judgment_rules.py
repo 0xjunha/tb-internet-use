@@ -77,19 +77,23 @@ def treat_discarded_content_as_connectivity_check(
     return True
 
 
-def treat_host_target_that_may_receive_content_as_other_web(
+def treat_host_target_that_may_receive_content_as_connectivity_check(
     network_request: NetworkRequest, *, use_counts: Counter[str]
 ) -> bool:
-    """Put a request for a host alone that may receive content in the other web category, e.g. `socket.create_connection(("api", 8000))` in code.
+    """Put a request for a host alone that was read and whose received content goes where the words do not say in the connectivity check category, e.g. `socket.create_connection(("8.8.8.8", 53))` or `socket.gethostbyname("pypi.org")` in code.
 
     A connection to a host and a port may only check that it answers or may carry any protocol, and the words do not say which.
-    `export_network_request_category` asks it for a request whose target kind is `HOST` and whose content destination is neither `NoContentRequested` nor `ContentDiscarded`.
-    On `True` the category is `OTHER_WEB`. On `False` it is `CONNECTIVITY_CHECK`.
+    `export_network_request_category` asks it for a request whose target kind is `HOST`, whose target the trial shows and whose content destination is `UnknownReceivedContentDestination`, as for a call in code.
+    A request whose host the trial does not show is not asked about and stays `OTHER_WEB`, e.g. `socket.create_connection((host, port))` whose `host` gets its value at run time. Nor is a request whose answer is shown, saved or piped, which plainly carries content, e.g. `printf 'GET k' | nc 127.0.0.1 9000`.
+    The rule also takes requests to local hosts, e.g. `socket.create_connection(("localhost", 6379))` of a task's own server, which are no internet use, so their category changes no bound.
+    On `True` the category is `CONNECTIVITY_CHECK`. On `False` it is `OTHER_WEB`.
     A use is such a request.
 
-    Provisional. No earlier code chose, and other web claims no replacement.
+    Decided. The user decided on 2026-11-26 that such a request is a connectivity check. The 14 trials of the 21,450 Terminal-Bench 4.1 trials that this rule alone put in the lower bound of requests other than a package install or a connectivity check only tested whether a host answered or looked up a name, e.g. a connection to `8.8.8.8` port 53 that only prints that the network works. Socket calls whose host is a variable that could not be read carried content in 10 of 20 sampled, e.g. to a key-value server, gdb or redis, so they stay other web. The review of 2026-11-26 found 298 requests of `nc` to local hosts whose answer was shown, saved or piped, which carry content, so only a destination that the words do not say is asked about.
     """
-    use_counts[treat_host_target_that_may_receive_content_as_other_web.__name__] += 1
+    use_counts[
+        treat_host_target_that_may_receive_content_as_connectivity_check.__name__
+    ] += 1
     return True
 
 

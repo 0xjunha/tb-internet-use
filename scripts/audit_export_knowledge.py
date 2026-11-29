@@ -33,7 +33,7 @@ from tb_internet_use.export.judgment_rules import (
     treat_discarded_content_as_connectivity_check,
     treat_dotted_host_name_without_public_host_row_as_unknown_internet_use,
     treat_host_name_with_empty_label_as_unknown_internet_use,
-    treat_host_target_that_may_receive_content_as_other_web,
+    treat_host_target_that_may_receive_content_as_connectivity_check,
     treat_local_or_single_label_host_name_of_web_tool_as_unknown_internet_use,
     treat_repository_request_for_no_content_as_other_web,
     treat_request_of_unknown_sender_as_possibly_from_task_environment,
@@ -130,7 +130,7 @@ EQUATIONS = (
     "rows_sent_from_outside_the_task_environment_by_no_web_tool",
     # `remote_api_call` rows that are not for a URL from a command or code with a `web_api` host, beside 0.
     "remote_api_call_rows_without_web_api_host",
-    # `connectivity_check` rows whose `received_content_destination` is neither `not_requested` nor `discarded`, other than URL requests without a path or a query to a registry or search engine host, beside 0.
+    # `connectivity_check` rows whose `received_content_destination` is neither `not_requested` nor `discarded`, other than URL requests without a path or a query to a registry or search engine host and requests for a host alone that was read whose destination is `unknown`, beside 0.
     "connectivity_check_rows_whose_content_is_kept",
     # `content_fetch` rows that are for a URL from a command or code, with no host of a service that gives content and no saved content, beside 0.
     "content_fetch_rows_without_content_host_or_saved_content",
@@ -380,6 +380,12 @@ def situation_counts_of(
         and bool({"package_registry", "search_engine"} & set(host_services))
         and _is_url_without_path_or_query(row.target, network_request.host_names)
     )
+    # A request for a host alone that was read and whose received content goes where the words do not say, read from the target, target kind and destination columns, whose target is blank for a host that was not read.
+    is_host_target_that_may_receive_content = (
+        row.target_kind == NetworkRequestTargetKind.HOST
+        and row.target != ""
+        and row.received_content_destination == "unknown"
+    )
     # A target that is a URL, read from the target and target kind columns, whose target is blank for a request without one.
     is_url_target = row.target_kind == NetworkRequestTargetKind.URL and row.target != ""
     is_local_or_single_label = bool(host_scope_texts) and set(host_scope_texts) <= {
@@ -417,9 +423,7 @@ def situation_counts_of(
         treat_discarded_content_as_connectivity_check: row.received_content_destination
         == "discarded"
         and row.target_kind in (*_URL_OR_REPOSITORY, NetworkRequestTargetKind.HOST),
-        treat_host_target_that_may_receive_content_as_other_web: row.target_kind
-        == NetworkRequestTargetKind.HOST
-        and row.received_content_destination not in ("not_requested", "discarded"),
+        treat_host_target_that_may_receive_content_as_connectivity_check: is_host_target_that_may_receive_content,
         treat_url_request_without_path_or_query_to_package_registry_or_search_engine_host_as_connectivity_check: is_url_request_without_path_or_query_to_registry_or_search_engine,
         treat_url_request_to_package_registry_host_as_package: is_url_request_for_kept_content
         and not is_url_request_without_path_or_query_to_registry_or_search_engine
@@ -487,6 +491,7 @@ def situation_counts_of(
         row.category == NetworkRequestCategory.CONNECTIVITY_CHECK
         and row.received_content_destination not in ("not_requested", "discarded")
         and not is_url_request_without_path_or_query_to_registry_or_search_engine
+        and not is_host_target_that_may_receive_content
     )
     counts["content_fetch_rows_without_content_host_or_saved_content"] = int(
         row.category == NetworkRequestCategory.CONTENT_FETCH

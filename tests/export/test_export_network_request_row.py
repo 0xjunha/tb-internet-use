@@ -34,7 +34,7 @@ from tb_internet_use.export.judgment_rules import (
     treat_discarded_content_as_connectivity_check,
     treat_dotted_host_name_without_public_host_row_as_unknown_internet_use,
     treat_host_name_with_empty_label_as_unknown_internet_use,
-    treat_host_target_that_may_receive_content_as_other_web,
+    treat_host_target_that_may_receive_content_as_connectivity_check,
     treat_local_or_single_label_host_name_of_web_tool_as_unknown_internet_use,
     treat_repository_request_for_no_content_as_other_web,
     treat_request_without_host_name_as_sent_to_default_registry_host,
@@ -154,7 +154,9 @@ REPOSITORY_REQUEST_FOR_NO_CONTENT_RULE = (
     treat_repository_request_for_no_content_as_other_web.__name__
 )
 DISCARDED_CONTENT_RULE = treat_discarded_content_as_connectivity_check.__name__
-HOST_TARGET_RULE = treat_host_target_that_may_receive_content_as_other_web.__name__
+HOST_TARGET_RULE = (
+    treat_host_target_that_may_receive_content_as_connectivity_check.__name__
+)
 PACKAGE_REGISTRY_HOST_RULE = (
     treat_url_request_to_package_registry_host_as_package.__name__
 )
@@ -1467,7 +1469,7 @@ COLUMN_CASES: list[tuple[str, NetworkRequest, dict[str, object], dict[str, int]]
             "api",
         ),
         {
-            "category": NetworkRequestCategory.OTHER_WEB,
+            "category": NetworkRequestCategory.CONNECTIVITY_CHECK,
             "host_scope": "unknown_single_label",
             "is_internet_use": False,
         },

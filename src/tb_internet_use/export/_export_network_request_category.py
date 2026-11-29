@@ -10,7 +10,8 @@ A request gets its category from the first condition below that fits it.
 - A search query gives `SEARCH`.
 - A request that asks for no content gives `CONNECTIVITY_CHECK`, unless its target is a repository, which a judgment rule decides.
 - A request whose content is thrown away is decided by a judgment rule.
-- A request for a host alone that may receive content is decided by a judgment rule.
+- A request for a host alone that was read and whose received content goes where the words do not say is decided by a judgment rule, which makes it a connectivity check, e.g. `socket.create_connection(("8.8.8.8", 53))` in code.
+- Any other request for a host alone gives `OTHER_WEB`, e.g. `printf 'GET k' | nc 127.0.0.1 9000`, whose answer is shown, or `socket.create_connection((host, port))` whose `host` gets its value at run time.
 - A URL from a web tool gives `CONTENT_FETCH`.
 - A repository gives `CONTENT_FETCH`, e.g. `git clone u`.
 - A URL without a path or a query of a package registry or search engine host is decided by a judgment rule, e.g. `https://pypi.org` in code.
@@ -30,7 +31,7 @@ from typing import assert_never
 
 from tb_internet_use.export.judgment_rules import (
     treat_discarded_content_as_connectivity_check,
-    treat_host_target_that_may_receive_content_as_other_web,
+    treat_host_target_that_may_receive_content_as_connectivity_check,
     treat_repository_request_for_no_content_as_other_web,
     treat_saved_content_from_unrecognized_url_as_content_fetch,
     treat_url_request_to_package_registry_host_as_package,
@@ -53,6 +54,7 @@ from tb_internet_use.network_request.model import (
     NetworkRequestTargetKind,
     NoContentRequested,
     UnknownNetworkRequestTargetKind,
+    UnknownReceivedContentDestination,
 )
 
 # The services of hosts that give a file or a page at a fixed address, e.g. `files.rcsb.org`, so that every URL of them is a content fetch.
@@ -100,11 +102,16 @@ def export_network_request_category(
             return NetworkRequestCategory.CONNECTIVITY_CHECK
         return NetworkRequestCategory.OTHER_WEB
     if target_kind == NetworkRequestTargetKind.HOST:
-        if treat_host_target_that_may_receive_content_as_other_web(
+        if (
+            isinstance(network_request.target, str)
+            and isinstance(
+                received_content_destination, UnknownReceivedContentDestination
+            )
+        ) and treat_host_target_that_may_receive_content_as_connectivity_check(
             network_request, use_counts=judgment_rule_use_counts
         ):
-            return NetworkRequestCategory.OTHER_WEB
-        return NetworkRequestCategory.CONNECTIVITY_CHECK
+            return NetworkRequestCategory.CONNECTIVITY_CHECK
+        return NetworkRequestCategory.OTHER_WEB
     # The conditions below are only for a URL or a repository, so a target kind added later fails here instead of taking them.
     if (
         target_kind != NetworkRequestTargetKind.URL
