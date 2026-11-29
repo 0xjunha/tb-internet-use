@@ -32,7 +32,7 @@ A tool that touches the task environment gets the type for what it does, the sam
 | `ToolCallAction` | What the tool does | e.g. |
 |---|---|---|
 | `RunCommandAction` | Runs a string in a shell. `parsed_shell_text` holds that string split into commands | Claude Code `Bash`, Codex `exec_command` |
-| `RunToolScriptAction` | Runs code that calls harness tools, with one step per tool call found in the code | Codex `exec` |
+| `RunToolScriptAction` | Runs code that calls harness tools, with one step per tool call found in the code, and one per item for a call in a loop over an array written in the code, e.g. `cmds.map(([label, cmd]) => tools.exec_command({cmd}))`. A call that may not run once for each item, e.g. after `if (...) continue;`, is one step whose fields that come from the item stay empty | Codex `exec` |
 | `WriteFileAction` | Writes a whole file | Claude Code `Write` |
 | `EditFileAction` | Replaces text in a file | Grok Build `search_replace` |
 | `DeleteFileAction` | Deletes a file | Cursor CLI `deleteToolCall`, a `Delete File` of a Codex patch |

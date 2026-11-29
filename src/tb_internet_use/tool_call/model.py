@@ -252,7 +252,7 @@ class RunToolScriptAction:
 
     # The code of the script, None when the trajectory has none.
     code: str | None = None
-    # The ToolCallActions of the tool calls found in the code, in order. One call can have several steps, e.g. a patch that changes several files.
+    # The ToolCallActions of the tool calls found in the code, in order. One call can have several steps, e.g. a patch that changes several files, or a call in a loop over an array written in the code, with one step per item. A call that may not run once for each item, e.g. after `if (...) continue;`, is one step whose fields that come from the item stay empty.
     # A step field is empty when the script builds the argument at run time, e.g. `tools.exec_command({cmd: "ls /app"})` gives `RunCommandAction("ls /app")`, but `tools.exec_command({cmd: "ls " + dir})` gives `RunCommandAction(None)`.
     steps: tuple[ToolCallAction, ...] = ()
 

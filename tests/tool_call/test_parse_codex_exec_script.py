@@ -77,10 +77,188 @@ def test_literal_arguments_are_read(code: str, argument: dict[str, object]):
         'let c = "ls"; tools.x({cmd: c, workdir: "/w"})',
         'let c = "a"; { const c = "b"; } tools.x({cmd: c, workdir: "/w"})',
         'for (const c of ["a", "b"]) tools.x({cmd: c, workdir: "/w"})',
+        # A const whose value the script changes, by a method of an array or by an assignment to a part of it.
+        'const cs = []; cs.push("ls"); cs.map((c) => tools.x({cmd: c, workdir: "/w"}))',
+        'const j = {cmd: "a"}; j.cmd = "b"; tools.x({cmd: j.cmd, workdir: "/w"})',
+        'const cs = ["a"]; cs[0] += " -q"; for (const c of cs) tools.x({cmd: c, workdir: "/w"})',
+        # An array with an item that is not a literal, or a loop that is not read.
+        'const cs = ["a", b]; cs.map((c) => tools.x({cmd: c, workdir: "/w"}))',
+        'let cs = ["a"]; cs.map((c) => tools.x({cmd: c, workdir: "/w"}))',
+        'const cs = ["a"]; cs.forEach((c) => tools.x({cmd: c, workdir: "/w"}))',
+        'const cs = ["a"]; for (let c of cs) tools.x({cmd: c, workdir: "/w"})',
+        # The loop parameter hides a const of the same name.
+        'const c = "a"; cs.map((c) => tools.x({cmd: c, workdir: "/w"}))',
+        # A parameter that the body assigns or declares again, or that binds nothing.
+        'const cs = ["a"]; cs.map((c) => { c += " -q"; return tools.x({cmd: c, workdir: "/w"}); })',
+        'const cs = ["a"]; cs.map((c) => { const c = f(); return tools.x({cmd: c, workdir: "/w"}); })',
+        'const cs = [["a", "b"]]; cs.map(([k, c = "x"]) => tools.x({cmd: c, workdir: "/w"}))',
+        'const i = "a"; const cs = ["a"]; cs.map((c, i) => tools.x({cmd: i, workdir: "/w"}))',
+        # A hole or a part that is not known, or a concatenation.
+        'const cs = ["a"]; cs.map((c) => tools.x({cmd: `${c} ${d}`, workdir: "/w"}))',
+        'const cs = ["a"]; cs.map((c) => tools.x({cmd: "cd /a && " + c, workdir: "/w"}))',
+        'const cs = [{dir: "a"}]; cs.map((c) => tools.x({cmd: c.cmd, workdir: "/w"}))',
+        'const cs = ["a"]; cs.map((c) => tools.x({cmd: c.length, workdir: "/w"}))',
+        'const cs = ["a"]; tools.x({cmd: cs[1], workdir: "/w"})',
+        'const cs = [["a"]]; cs.map(([k, c]) => tools.x({cmd: c, workdir: "/w"}))',
+        'const cs = ["a"]; cs.map(({c}) => tools.x({cmd: c, workdir: "/w"}))',
+        # An array or object that other code may change, through an alias, a function or a loop that changes its items.
+        'const cs = ["a"]; const d = cs; d.push("b"); cs.map((c) => tools.x({cmd: c, workdir: "/w"}))',
+        'const cs = ["a"]; mutate(cs); cs.map((c) => tools.x({cmd: c, workdir: "/w"}))',
+        'const j = {cmd: "a"}; Object.assign(j, {cmd: "b"}); tools.x({cmd: j.cmd, workdir: "/w"})',
+        'const js = [{cmd: "a"}]; js.forEach((j) => { j.cmd = "b"; }); js.map((j) => tools.x({cmd: j.cmd, workdir: "/w"}))',
+        'const js = [{cmd: "a"}]; js.map((j) => { j.cmd = "b"; }); js.map((j) => tools.x({cmd: j.cmd, workdir: "/w"}))',
+        'const j = {cmd: "a"}; delete j.cmd; tools.x({cmd: j.cmd, workdir: "/w"})',
+        'const cs = ["a"]; [cs[0]] = ["b"]; cs.map((c) => tools.x({cmd: c, workdir: "/w"}))',
+        'const n = ["a"]; ++n[0]; tools.x({cmd: n[0], workdir: "/w"})',
+        'const cs = [["a", "b"]]; cs.map(([k, c]) => { [k, c] = [c, k]; return tools.x({cmd: c, workdir: "/w"}); })',
+        # A parameter of a function or of `catch` may hide a const anywhere.
+        'const cmd = "a"; const run = (cmd) => tools.x({cmd, workdir: "/w"}); run("b")',
+        'const cmd = "a"; function run(cmd) { tools.x({cmd, workdir: "/w"}); }',
+        'const e = "a"; try {} catch (e) { tools.x({cmd: e, workdir: "/w"}); }',
+        # A computed key may be any key.
+        'const k = "cmd"; tools.x({cmd: "a", [k]: b, workdir: "/w"})',
     ],
 )
 def test_a_value_that_is_not_a_literal_is_left_out(code: str):
     assert parse_codex_exec_script(code) == [("x", {"workdir": "/w"})]
+
+
+@pytest.mark.parametrize(
+    ("code", "calls"),
+    [
+        (
+            'const cs = [["install", "npm install"], ["build", "npm run build"]]; await Promise.all(cs.map(async ([label, cmd]) => tools.x({cmd})));',
+            [("x", {"cmd": "npm install"}), ("x", {"cmd": "npm run build"})],
+        ),
+        (
+            'const ds = ["/a", "/b"]; for (const d of ds) { await tools.x({cmd: `ls ${d}`}); }',
+            [("x", {"cmd": "ls /a"}), ("x", {"cmd": "ls /b"})],
+        ),
+        (
+            'const ps = [["a", 1], ["b", 2]]; for (const [cmd, n] of ps) tools.x({cmd, n}); tools.y({})',
+            [("x", {"cmd": "a", "n": 1}), ("x", {"cmd": "b", "n": 2}), ("y", {})],
+        ),
+        (
+            'const js = [{name: "a", cmd: "ls"}]; js.map(({name, cmd}) => tools.x({cmd}))',
+            [("x", {"cmd": "ls"})],
+        ),
+        (
+            'const js = [{cmd: "ls"}, {cmd: "pwd"}]; js.map((j) => tools.x({cmd: j.cmd}))',
+            [("x", {"cmd": "ls"}), ("x", {"cmd": "pwd"})],
+        ),
+        (
+            'const js = [["a", "ls"]]; js.map(j => tools.x({cmd: j[1], n: j["length"]}))',
+            [("x", {"cmd": "ls"})],
+        ),
+        (
+            'const js = [{cmd: "ls", workdir: "/a"}]; js.map((j) => tools.x({...j, workdir: "/w"}))',
+            [("x", {"cmd": "ls", "workdir": "/w"})],
+        ),
+        (
+            'const js = [["a", "ls"]]; js.map(([, cmd], i) => tools.x({cmd, i}))',
+            [("x", {"cmd": "ls"})],
+        ),
+        (
+            'const as = ["1", "2"]; const bs = ["x"]; for (const a of as) { for (const b of bs) tools.x({cmd: `${a}${b}`}); }',
+            [("x", {"cmd": "1x"}), ("x", {"cmd": "2x"})],
+        ),
+        # The array may also be read by a part, a reading method or a tool call.
+        (
+            'const cs = ["a", "b"]; tools.y({n: cs.length, s: cs.join(" "), cs}); cs.map((c) => tools.x({cmd: c}))',
+            [("y", {"cs": ["a", "b"]}), ("x", {"cmd": "a"}), ("x", {"cmd": "b"})],
+        ),
+        # A call that does not read the parameter still runs once per item, and a branch after the last call does not stop that.
+        (
+            'const cs = ["a", "b"]; cs.map(async () => { const r = await tools.x({cmd: "ls"}); return r.ok ? 1 : 0; })',
+            [("x", {"cmd": "ls"}), ("x", {"cmd": "ls"})],
+        ),
+        ("const cs = []; cs.map((c) => tools.x({cmd: c}))", []),
+    ],
+)
+def test_a_call_in_a_loop_over_a_known_array_is_read_once_per_item(
+    code: str, calls: list[tuple[str, object]]
+):
+    assert parse_codex_exec_script(code) == calls
+
+
+# A loop whose items may not each run every call once is read once with the item unread, as before loops were read.
+@pytest.mark.parametrize(
+    ("code", "calls"),
+    [
+        # A statement without `;` may run on into the next line.
+        (
+            'const cs = ["a", "b"]\nfor (const c of cs) await tools.x({cmd: c})\nconst r = await tools.y({cmd: "q"})',
+            [("x", {}), ("y", {"cmd": "q"})],
+        ),
+        (
+            'const cs = ["a", "b"]; for (const c of cs) { if (c === "a") continue; await tools.x({cmd: c}); }',
+            [("x", {})],
+        ),
+        (
+            'const cs = ["a", "b"]; for (const c of cs) { const r = await tools.x({cmd: c}); if (r.ok) break; }',
+            [("x", {})],
+        ),
+        (
+            'const cs = ["a", "b"]; cs.map((c) => { try { return tools.x({cmd: c}); } catch { return tools.y({cmd: c}); } })',
+            [("x", {}), ("y", {})],
+        ),
+        (
+            'const cs = ["a", "b"]; cs.map((c) => { if (c) return; return tools.x({cmd: c}); })',
+            [("x", {})],
+        ),
+        (
+            'const cs = ["a", "b"]; cs.map((c) => done || tools.x({cmd: c}))',
+            [("x", {})],
+        ),
+        (
+            'const cs = ["a", "b"]; cs.map((c) => c ? tools.x({cmd: c}) : null)',
+            [("x", {})],
+        ),
+        # A loop in a function may run any number of times, and a parameter may hide the array.
+        (
+            'const cs = ["a", "b"]; async function run(cs) { for (const c of cs) { await tools.x({cmd: c}); } } await run(["z"]);',
+            [("x", {})],
+        ),
+        (
+            'const cs = ["a", "b"]; const run = () => cs.map((c) => tools.x({cmd: c}));',
+            [("x", {})],
+        ),
+        # A loop in a loop that is read once, or in a template.
+        (
+            'const cs = ["a"]; us.map((u) => cs.map((c) => tools.x({cmd: c})))',
+            [("x", {})],
+        ),
+        (
+            'const cs = ["a"]; text(`${cs.map((c) => tools.x({cmd: c}))}`)',
+            [("x", {})],
+        ),
+        # A parameter with a default value is no loop parameter, and its call is read where it is written.
+        (
+            'const cs = ["a", "b"]; cs.map((c, r = tools.y({})) => tools.x({cmd: c}))',
+            [("y", {}), ("x", {})],
+        ),
+    ],
+)
+def test_a_loop_whose_calls_may_not_run_for_each_item_is_read_once(
+    code: str, calls: list[tuple[str, object]]
+):
+    assert parse_codex_exec_script(code) == calls
+
+
+@pytest.mark.parametrize(
+    ("code", "argument"),
+    [
+        (
+            'const o = {cmd: "a", workdir: "/a"}; tools.x({...o, workdir: "/w"})',
+            {"cmd": "a", "workdir": "/w"},
+        ),
+        # A spread that is not known may replace any key before it, but not one after it.
+        ('tools.x({cmd: "a", ...o, workdir: "/w"})', {"workdir": "/w"}),
+        ('const o = {cmd: "a"}; tools.x({...o, cmd: b})', {}),
+    ],
+)
+def test_a_spread_replaces_the_keys_before_it(code: str, argument: dict[str, object]):
+    assert parse_codex_exec_script(code) == [("x", argument)]
 
 
 def test_calls_are_found_in_order_outside_comments_strings_and_regexes():
