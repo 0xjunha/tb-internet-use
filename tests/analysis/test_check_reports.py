@@ -630,7 +630,7 @@ def test_a_quote_may_change_dashes_quote_marks_and_backticks_but_not_its_words()
         ("It’s HTML — not the PDF", True),
         ("Is it vii or vii°?", False),
     ):
-        assert check_reports._is_quote_in_steps(quote, [3], steps) == is_found, quote
+        assert check_reports.is_quote_in_steps(quote, [3], steps) == is_found, quote
 
 
 def test_a_reason_is_looked_for_from_its_cited_step_through_the_first_request_step():

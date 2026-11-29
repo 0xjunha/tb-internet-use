@@ -1,8 +1,11 @@
 """Write for each picked trial the request rows and the text dump of its trajectory that its reader gets, beside a link to its raw trajectory file.
 
-A reader reads the dump with short scripts of its own, so the dump marks the start of each step and of each part of it with a line in `[[ ]]`, which the text of a trajectory seldom holds, keeps of a long observation only its start and its end, where errors usually sit, and leaves out images, which only fill the reader's context.
+A reader reads the dump with short scripts of its own, so the dump marks the start of each step and of each part of it with a line in `[[ ]]`, which the text of a trajectory seldom holds, and keeps of a long observation only its start and its end, where errors usually sit.
+The dump leaves out the base64 data of images and documents that a tool returned, e.g. a PNG that the `Read` tool of Claude Code read, and writes a marker with its number of characters in its place. That data only fills the reader's context, and a short search term such as `pip` matches inside it by chance.
+A reader who must judge the trial without the pipeline's output gets no `requests.csv` with `--without-requests-csv`, and then the pipeline run is not read. With `--whole-observations` the dump keeps every observation whole, since a network word can sit only in the middle of a long output.
+A trial that the raw trials folder lacks is taken from the first folder of `--more-raw-trials-dirs` that has it, e.g. a made-up copy of a trial. With `--copy-trajectories` the trial folder gets a copy of the trajectory file instead of a link, so that no reader can tell from the target of a link which folder a trial came from. The copy leaves out the same base64 data as the dump and keeps every step, key and order.
 
-Run it after `pick_trials.py` as `uv run python -I analysis/write_reading_materials.py <pipeline_run_dir> <raw_trials_dir> <out_dir>`.
+Run it after `pick_trials.py` as `uv run python -I analysis/write_reading_materials.py <pipeline_run_dir> <raw_trials_dir> <out_dir> [--without-requests-csv] [--whole-observations] [--more-raw-trials-dirs <dir> ...] [--copy-trajectories]`.
 """
 
 import argparse
@@ -37,8 +40,19 @@ _REPEATED_OUTPUT = re.compile(
     re.DOTALL,
 )
 _DEFAULT_METADATA = '{"noOutputExpected": false}'
-# An image written into text as a data URI, e.g. `data:image/png;base64,iVBOR...`.
-_IMAGE_DATA_URI = re.compile(r"data:image/[\w.+-]+;base64,[A-Za-z0-9+/]+=*")
+# A whole string of base64 letters, which a field of base64 data must be.
+_BASE64_TEXT = re.compile(r"[A-Za-z0-9+/]+=*")
+# Base64 data of a file that a tool returned, inside a string and known by what stands before it, in the three forms that the trajectories hold.
+# An image as a data URI, e.g. `data:image/png;base64,iVBOR...` in the `input_image` parts that Codex writes into a result.
+# The source of an image or document part, e.g. `{"type": "base64", "data": "iVBOR...` or `{"type": "base64", "media_type": "application/pdf", "data": "JVBER...`, which Claude Code writes as JSON text into a result or a message.
+# The `base64` of the `file` that Claude Code puts after `[metadata]`, e.g. `"file": {"filePath": "/app/a.pdf", "base64": "JVBER...`.
+# Long runs of base64 letters without such a start, e.g. a hex dump or a DNA sequence in an output, are text of the output and stay.
+_BASE64_DATA_IN_TEXT = re.compile(
+    r"(?P<prefix>data:image/[\w.+-]+;base64,"
+    r'|\{"type": "base64", (?:"media_type": "[^"\\]*", )?"data": "'
+    r'|"file": \{(?:"\w+": (?:"[^"\\]*"|\d+), )*"base64": ")'
+    r"(?P<data>[A-Za-z0-9+/]+=*)"
+)
 
 
 def main() -> None:
@@ -52,28 +66,60 @@ def main() -> None:
     parser.add_argument(
         "out_dir", type=Path, help="the folder with picked_trials.csv of pick_trials.py"
     )
+    parser.add_argument(
+        "--without-requests-csv",
+        action="store_true",
+        help="write no requests.csv and read nothing of the pipeline run",
+    )
+    parser.add_argument(
+        "--whole-observations",
+        action="store_true",
+        help="keep every observation whole instead of its start and end",
+    )
+    parser.add_argument(
+        "--more-raw-trials-dirs",
+        type=Path,
+        nargs="+",
+        default=[],
+        help="folders of trial folders to take a trial from when raw_trials_dir lacks it",
+    )
+    parser.add_argument(
+        "--copy-trajectories",
+        action="store_true",
+        help="copy each trajectory file into its trial folder instead of linking to it",
+    )
     arguments = parser.parse_args()
 
+    raw_trials_dirs = [arguments.raw_trials_dir, *arguments.more_raw_trials_dirs]
     trial_ids = picked_trial_ids_of(arguments.out_dir / "picked_trials.csv")
-    request_rows_by_trial = read_request_rows_by_trial(
-        arguments.pipeline_run_dir / "network_request_rows.csv",
-        trial_ids=set(trial_ids),
+    request_rows_by_trial = (
+        {}
+        if arguments.without_requests_csv
+        else read_request_rows_by_trial(
+            arguments.pipeline_run_dir / "network_request_rows.csv",
+            trial_ids=set(trial_ids),
+        )
     )
     largest_dump = (0, "")
     for trial_id in trial_ids:
         trial_out_dir = arguments.out_dir / "trials" / trial_id
         trial_out_dir.mkdir(parents=True, exist_ok=True)
-        _write_request_rows(
-            trial_out_dir / "requests.csv", request_rows_by_trial.get(trial_id, [])
+        if not arguments.without_requests_csv:
+            _write_request_rows(
+                trial_out_dir / "requests.csv", request_rows_by_trial.get(trial_id, [])
+            )
+        trajectory_path = trajectory_path_of(raw_trials_dirs, trial_id)
+        trajectory = trajectory_without_base64_data_of(
+            json.loads(trajectory_path.read_text())
         )
-        trajectory = json.loads(
-            (arguments.raw_trials_dir / trial_id / "trajectory.json").read_text()
-        )
-        _link_trajectory(
+        _put_trajectory(
             trial_out_dir / "trajectory.json",
-            (arguments.raw_trials_dir / trial_id / "trajectory.json").resolve(),
+            trajectory_path.resolve(),
+            copied_trajectory=trajectory if arguments.copy_trajectories else None,
         )
-        dump_text = trajectory_dump_text_of(trajectory)
+        dump_text = trajectory_dump_text_of(
+            trajectory, cuts_long_observations=not arguments.whole_observations
+        )
         (trial_out_dir / "trajectory_dump.txt").write_text(dump_text)
         largest_dump = max(largest_dump, (len(dump_text), trial_id))
     print(
@@ -87,7 +133,54 @@ def picked_trial_ids_of(picked_trials_path: Path) -> list[str]:
         return [row["trial_id"] for row in csv.DictReader(csv_file) if row["trial_id"]]
 
 
-def trajectory_dump_text_of(trajectory: dict[str, Any]) -> str:
+def trajectory_path_of(raw_trials_dirs: Sequence[Path], trial_id: str) -> Path:
+    """Give the trajectory file of a trial in the first of the folders that has the trial."""
+    for raw_trials_dir in raw_trials_dirs:
+        if (raw_trials_dir / trial_id).is_dir():
+            return raw_trials_dir / trial_id / "trajectory.json"
+    raise SystemExit(f"no raw trials folder has the trial {trial_id}")
+
+
+def trajectory_without_base64_data_of(
+    value: Any, *, holding_field_name: str | None = None
+) -> Any:
+    """Give a JSON value of a trajectory with the base64 data of each file that a tool returned replaced by `base64_data_marker_of` and every other value, key and order kept.
+
+    The data is a field of a JSON object or text inside a string. A field is the `data` of an object whose `type` is `base64`, the source of an image or document part in `raw_tool_result` of Claude Code, or the `base64` of an object named `file`, in `tool_use_result` of Claude Code. Text is found by `text_without_base64_data_of`.
+    """
+    if isinstance(value, str):
+        return text_without_base64_data_of(value)
+    if isinstance(value, list):
+        return [trajectory_without_base64_data_of(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    return {
+        field_name: base64_data_marker_of(field_value)
+        if isinstance(field_value, str)
+        and _BASE64_TEXT.fullmatch(field_value)
+        and _is_base64_data_field(value, field_name, object_name=holding_field_name)
+        else trajectory_without_base64_data_of(
+            field_value, holding_field_name=field_name
+        )
+        for field_name, field_value in value.items()
+    }
+
+
+def text_without_base64_data_of(text: str) -> str:
+    """Replace in a text the base64 data that `_BASE64_DATA_IN_TEXT` finds by `base64_data_marker_of`, keeping what stands before it."""
+    return _BASE64_DATA_IN_TEXT.sub(
+        lambda match: match["prefix"] + base64_data_marker_of(match["data"]), text
+    )
+
+
+def base64_data_marker_of(base64_text: str) -> str:
+    """Give the marker that stands for left out base64 data, with its number of characters."""
+    return f"[base64 data of {len(base64_text)} characters left out]"
+
+
+def trajectory_dump_text_of(
+    trajectory: dict[str, Any], *, cuts_long_observations: bool = True
+) -> str:
     """Write a trajectory as text, one block per step, the steps of subagent trajectories after those of the agent under a heading of their own."""
     blocks: list[str] = []
     current_trajectory_id = MAIN_TRAJECTORY_ID
@@ -97,12 +190,18 @@ def trajectory_dump_text_of(trajectory: dict[str, Any]) -> str:
             blocks.append(
                 f"{SUBAGENT_TRAJECTORY_HEADING} {current_trajectory_id}, whose step ids count from 1 again ]]]"
             )
-        blocks.append(step_block_of(trajectory_step))
+        blocks.append(
+            step_block_of(
+                trajectory_step, cuts_long_observations=cuts_long_observations
+            )
+        )
     return "\n\n".join(blocks) + "\n"
 
 
-def step_block_of(trajectory_step: TrajectoryStep) -> str:
-    """Write one step as its heading line and a marked section for each of its message, reasoning, tool calls and observation results."""
+def step_block_of(
+    trajectory_step: TrajectoryStep, *, cuts_long_observations: bool = True
+) -> str:
+    """Write one step as its heading line and a marked section for each of its message, reasoning, tool calls and observation results, a long observation result cut by `cut_text_of` unless `cuts_long_observations` is false."""
     step = trajectory_step.step
     is_sidechain = trajectory_step.is_sidechain
     sidechain_text = (
@@ -137,18 +236,21 @@ def step_block_of(trajectory_step: TrajectoryStep) -> str:
             else ""
         )
         lines.append(f"[[ observation result {result_index}{call_text} ]]")
+        result_text = observation_text_of(result.get("content"))
         lines.append(
-            cut_text_of(observation_text_of(result.get("content")), step.get("step_id"))
+            cut_text_of(result_text, step.get("step_id"))
+            if cuts_long_observations
+            else result_text
         )
     return "\n".join(lines)
 
 
 def content_text_of(content: object) -> str:
-    """Give the text of a message, reasoning or observation content, which is a string or a list of parts, with each image replaced by a marker."""
+    """Give the text of a message, reasoning or observation content, which is a string or a list of parts, with each part other than text replaced by a marker."""
     if content is None:
         return ""
     if isinstance(content, str):
-        return _IMAGE_DATA_URI.sub("[image data left out]", content)
+        return content
     if isinstance(content, list):
         return "\n".join(_part_text_of(part) for part in content)
     return json.dumps(content, ensure_ascii=False)
@@ -232,11 +334,28 @@ def _part_text_of(part: object) -> str:
     return f"[{part.get('type', 'untyped')} part left out]"
 
 
-def _link_trajectory(link_path: Path, trajectory_path: Path) -> None:
-    """Put a link to the raw trajectory file beside the dump, so that a prompt names one folder for every file of the trial."""
-    if link_path.is_symlink() or link_path.exists():
-        link_path.unlink()
-    link_path.symlink_to(trajectory_path)
+def _is_base64_data_field(
+    fields: dict[str, Any], field_name: str, *, object_name: str | None
+) -> bool:
+    return (field_name == "data" and fields.get("type") == "base64") or (
+        field_name == "base64" and object_name == "file"
+    )
+
+
+def _put_trajectory(
+    out_path: Path,
+    trajectory_path: Path,
+    *,
+    copied_trajectory: dict[str, Any] | None = None,
+) -> None:
+    """Put a link to the raw trajectory file, or the trajectory in `copied_trajectory` written as JSON, beside the dump, so that a prompt names one folder for every file of the trial."""
+    if out_path.is_symlink() or out_path.exists():
+        out_path.unlink()
+    if copied_trajectory is None:
+        out_path.symlink_to(trajectory_path)
+    else:
+        # The raw files are JSON with an indent of 2 and no newline at the end.
+        out_path.write_text(json.dumps(copied_trajectory, indent=2, ensure_ascii=False))
 
 
 def _write_request_rows(path: Path, request_rows: Sequence[RequestRow]) -> None:

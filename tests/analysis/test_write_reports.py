@@ -63,3 +63,17 @@ def test_a_journal_gives_the_report_of_each_started_agent_and_none_without_a_res
         ("b 0", "t2", {"notes": "b"}),
         ("c 0", "t3", None),
     ]
+
+
+def test_a_reading_of_one_question_gets_a_file_named_by_its_question_key(tmp_path):
+    result = {
+        "label": "cause t1 question_a",
+        "trial_id": "t1",
+        "question_key": "question_a",
+        "reading_group": "cause_classification",
+        "report": {"cause": "definitions_differ"},
+    }
+
+    write_reports.write_reports([result], tmp_path)
+
+    assert [path.name for path in tmp_path.iterdir()] == ["t1_question_a.json"]

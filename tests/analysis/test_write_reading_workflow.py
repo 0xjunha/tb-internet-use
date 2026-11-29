@@ -48,7 +48,7 @@ def constant_of(text: str, name: str):
 def test_the_script_starts_with_meta_and_gives_every_reading_its_schema_and_prompt_path():
     text = write_reading_workflow.reading_workflow_text_of(READINGS, OUT_DIR)
 
-    assert text.startswith("export const meta = {\n  name: 'read-trajectories',")
+    assert text.startswith('export const meta = {\n  name: "read-trajectories",')
     schemas = constant_of(text, "SCHEMAS")
     workflow_readings = constant_of(text, "READINGS")
     assert len(schemas) == 4
@@ -72,3 +72,25 @@ def test_two_readings_with_one_label_or_two_schemas_under_one_key_fail():
         write_reading_workflow.reading_workflow_text_of(
             [READINGS[0], {**READINGS[2], "schema": READINGS[3]["schema"]}], OUT_DIR
         )
+
+
+def test_the_model_agent_type_and_a_prompt_path_of_a_reading_reach_the_script():
+    reading = {
+        **READINGS[0],
+        "reading_group": "reference_reading",
+        "prompt_path": "/private/work/prompt.txt",
+        "question_key": "question_a",
+    }
+
+    default = write_reading_workflow.reading_workflow_text_of(READINGS, OUT_DIR)
+    text = write_reading_workflow.reading_workflow_text_of(
+        [reading], OUT_DIR, model="fable", agent_type="general-purpose"
+    )
+
+    assert "agentType" not in default
+    assert 'model: "fable", agentType: "general-purpose" }' in text
+    assert 'phases: [{ title: "Read", model: "fable" }]' in text
+    (workflow_reading,) = constant_of(text, "READINGS")
+    assert workflow_reading["prompt_path"] == "/private/work/prompt.txt"
+    assert workflow_reading["question_key"] == "question_a"
+    assert "prompt" not in workflow_reading and "schema" not in workflow_reading

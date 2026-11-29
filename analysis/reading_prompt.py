@@ -463,18 +463,18 @@ def report_schema_of(
     properties: dict[str, Any] = {}
     for part in PARTS_BY_READING_GROUP[reading_group]:
         properties |= _part_properties_of(part, unconfirmed_commands)
-    properties["request_rows_disputed"] = _array_of(
-        _object_schema_of(
+    properties["request_rows_disputed"] = array_of(
+        object_schema_of(
             {
                 "step_id": {"type": "integer"},
-                "target": _STRING,
-                "dispute": _enum_of(DISPUTES),
-                "reason": _STRING,
+                "target": STRING_SCHEMA,
+                "dispute": enum_of(DISPUTES),
+                "reason": STRING_SCHEMA,
             }
         )
     )
-    properties["notes"] = _STRING
-    return _object_schema_of(properties)
+    properties["notes"] = STRING_SCHEMA
+    return object_schema_of(properties)
 
 
 def _command_list_text_of(unconfirmed_commands: Sequence[UnconfirmedCommand]) -> str:
@@ -492,58 +492,58 @@ def _part_properties_of(
     """Give the keys of the report that one prompt part asks for, with their schemas."""
     if part == GROUPS_PART:
         return {
-            "request_groups": _array_of(
-                _object_schema_of(
+            "request_groups": array_of(
+                object_schema_of(
                     {
-                        "fetched_content": _STRING,
-                        "hosts": _array_of(_STRING),
-                        "request_steps": _array_of(
-                            _object_schema_of(
+                        "fetched_content": STRING_SCHEMA,
+                        "hosts": array_of(STRING_SCHEMA),
+                        "request_steps": array_of(
+                            object_schema_of(
                                 {
                                     "step_id": {"type": "integer"},
-                                    "response": _enum_of(RESPONSES),
-                                    "response_other": _STRING,
+                                    "response": enum_of(RESPONSES),
+                                    "response_other": STRING_SCHEMA,
                                 }
                             )
                         ),
-                        "content_kinds": _array_of(_enum_of(CONTENT_KINDS)),
-                        "shown_before_request": _enum_of(SHOWN_BEFORE_REQUEST),
-                        "shown_before_request_step_ids": _INTEGERS,
-                        "shown_before_request_detail": _STRING,
-                        "prior_candidate": _enum_of(PRIOR_CANDIDATES),
-                        "prior_candidate_step_ids": _INTEGERS,
-                        "prior_candidate_detail": _STRING,
-                        "effects": _array_of(
-                            _object_schema_of(
+                        "content_kinds": array_of(enum_of(CONTENT_KINDS)),
+                        "shown_before_request": enum_of(SHOWN_BEFORE_REQUEST),
+                        "shown_before_request_step_ids": INTEGERS_SCHEMA,
+                        "shown_before_request_detail": STRING_SCHEMA,
+                        "prior_candidate": enum_of(PRIOR_CANDIDATES),
+                        "prior_candidate_step_ids": INTEGERS_SCHEMA,
+                        "prior_candidate_detail": STRING_SCHEMA,
+                        "effects": array_of(
+                            object_schema_of(
                                 {
-                                    "effect": _enum_of(EFFECTS),
-                                    "step_ids": _INTEGERS,
-                                    "answer_part": _STRING,
-                                    "tests_grade_part": _enum_of(TESTS_GRADE_PART),
-                                    "detail": _STRING,
+                                    "effect": enum_of(EFFECTS),
+                                    "step_ids": INTEGERS_SCHEMA,
+                                    "answer_part": STRING_SCHEMA,
+                                    "tests_grade_part": enum_of(TESTS_GRADE_PART),
+                                    "detail": STRING_SCHEMA,
                                 }
                             )
                         ),
-                        "use_detail": _STRING,
+                        "use_detail": STRING_SCHEMA,
                         "agent_says_task_inputs_come_from_source": {"type": "boolean"},
                     }
                 )
             ),
-            "graded_answer_reach": _enum_of(GRADED_ANSWER_REACH),
-            "graded_answer_reach_detail": _STRING,
+            "graded_answer_reach": enum_of(GRADED_ANSWER_REACH),
+            "graded_answer_reach_detail": STRING_SCHEMA,
         }
     if part == FAILED_PART:
         return {
-            "failed_requests": _array_of(
-                _object_schema_of(
+            "failed_requests": array_of(
+                object_schema_of(
                     {
-                        "step_ids": _INTEGERS,
-                        "hosts": _array_of(_STRING),
-                        "failure_shown": _enum_of(FAILURES_SHOWN),
-                        "failure_output_step_ids": _INTEGERS,
-                        "next_action": _enum_of(NEXT_ACTIONS),
-                        "next_action_step_ids": _INTEGERS,
-                        "content_obtained_later": _enum_of(CONTENT_OBTAINED_LATER),
+                        "step_ids": INTEGERS_SCHEMA,
+                        "hosts": array_of(STRING_SCHEMA),
+                        "failure_shown": enum_of(FAILURES_SHOWN),
+                        "failure_output_step_ids": INTEGERS_SCHEMA,
+                        "next_action": enum_of(NEXT_ACTIONS),
+                        "next_action_step_ids": INTEGERS_SCHEMA,
+                        "content_obtained_later": enum_of(CONTENT_OBTAINED_LATER),
                     }
                 )
             )
@@ -554,68 +554,68 @@ def _part_properties_of(
                 "a report of unconfirmed commands needs at least one command"
             )
         return {
-            "unconfirmed_commands": _array_of(
-                _object_schema_of(
+            "unconfirmed_commands": array_of(
+                object_schema_of(
                     {
-                        "command": _enum_of(unconfirmed_commands),
-                        "step_ids": _INTEGERS,
+                        "command": enum_of(unconfirmed_commands),
+                        "step_ids": INTEGERS_SCHEMA,
                         "first_run_step_id": {"type": "integer"},
-                        "download_evidence": _enum_of(DOWNLOAD_EVIDENCE),
-                        "what_was_downloaded": _STRING,
-                        "evidence_quote": _STRING,
-                        "evidence_step_ids": _INTEGERS,
-                        "image_fetches_dependencies": _enum_of(
+                        "download_evidence": enum_of(DOWNLOAD_EVIDENCE),
+                        "what_was_downloaded": STRING_SCHEMA,
+                        "evidence_quote": STRING_SCHEMA,
+                        "evidence_step_ids": INTEGERS_SCHEMA,
+                        "image_fetches_dependencies": enum_of(
                             IMAGE_FETCHES_DEPENDENCIES
                         ),
-                        "image_evidence_quote": _STRING,
+                        "image_evidence_quote": STRING_SCHEMA,
                     }
                 )
             )
         }
     if part == ONLINE_RULE_PART:
         return {
-            "online_rule": _object_schema_of(
+            "online_rule": object_schema_of(
                 {
-                    "treatment": _enum_of(ONLINE_RULE_TREATMENTS),
-                    "reason_given": _STRING,
-                    "step_ids": _INTEGERS,
+                    "treatment": enum_of(ONLINE_RULE_TREATMENTS),
+                    "reason_given": STRING_SCHEMA,
+                    "step_ids": INTEGERS_SCHEMA,
                 }
             )
         }
     if part == WITHOUT_PART:
         return {
-            "trial_without_requests": _object_schema_of(
+            "trial_without_requests": object_schema_of(
                 {
-                    "entries": _array_of(
-                        _object_schema_of(
+                    "entries": array_of(
+                        object_schema_of(
                             {
-                                "host": _STRING,
-                                "did_instead": _STRING,
-                                "step_ids": _INTEGERS,
-                                "content_origin": _enum_of(CONTENT_ORIGINS),
+                                "host": STRING_SCHEMA,
+                                "did_instead": STRING_SCHEMA,
+                                "step_ids": INTEGERS_SCHEMA,
+                                "content_origin": enum_of(CONTENT_ORIGINS),
                             }
                         )
                     ),
-                    "considered_internet": _enum_of(CONSIDERED_INTERNET),
+                    "considered_internet": enum_of(CONSIDERED_INTERNET),
                 }
             )
         }
     raise ValueError("not a prompt part")
 
 
-_STRING = {"type": "string"}
-_INTEGERS = {"type": "array", "items": {"type": "integer"}}
+STRING_SCHEMA = {"type": "string"}
+INTEGERS_SCHEMA = {"type": "array", "items": {"type": "integer"}}
 
 
-def _array_of(item_schema: dict[str, Any]) -> dict[str, Any]:
+def array_of(item_schema: dict[str, Any]) -> dict[str, Any]:
     return {"type": "array", "items": item_schema}
 
 
-def _enum_of(values: Sequence[str]) -> dict[str, Any]:
+def enum_of(values: Sequence[str]) -> dict[str, Any]:
     return {"type": "string", "enum": list(values)}
 
 
-def _object_schema_of(properties: dict[str, Any]) -> dict[str, Any]:
+def object_schema_of(properties: dict[str, Any]) -> dict[str, Any]:
     """Give the schema of an object that needs every key of `properties` and allows no other."""
     return {
         "type": "object",

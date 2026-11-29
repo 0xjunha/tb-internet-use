@@ -752,12 +752,12 @@ def _flags_of_quote_place(
 ) -> list[ReportFlag]:
     """Flag a quote that no step of its span holds, as found only after the request when a later step holds the reason of a group."""
     span = quote.step_span
-    if span is not None and _is_quote_in_steps(
+    if span is not None and is_quote_in_steps(
         quote.text, range(span[0], span[1] + 1), trajectory_steps
     ):
         return []
     detail = "" if span is None else f"{span[0]} to {span[1]}"
-    if quote.first_request_step_id is not None and _is_quote_in_steps(
+    if quote.first_request_step_id is not None and is_quote_in_steps(
         quote.text,
         _later_step_ids_of(quote.first_request_step_id, trajectory_steps),
         trajectory_steps,
@@ -778,7 +778,7 @@ def _later_step_ids_of(
     }
 
 
-def _is_quote_in_steps(
+def is_quote_in_steps(
     quote: str,
     step_ids: Collection[int],
     trajectory_steps: Sequence[TrajectoryStep],
