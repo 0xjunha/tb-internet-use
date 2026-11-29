@@ -51,6 +51,7 @@ from tb_internet_use.network_request_result.model import (
     SharedHttpStatusAssumptionReason,
     SharedOutputLineAssumptionReason,
     ShownContentEvidence,
+    StoppingLineEvidence,
     UnknownProgramOutputLinesAssumptionReason,
     UnknownRunBesideAssumptionReason,
 )
@@ -1210,3 +1211,57 @@ def test_decide_one_network_request_result_gives_a_result_the_model_accepts_for_
         if judgment_rule_use_counts:
             assert result.level_certainty == ASSUMED
         assert bool(result.assumption_reasons) == (result.level_certainty == ASSUMED)
+
+
+# Lines of `pip install x` for whether the request ended on the machine before any connection.
+PROGRAM_MISSING = with_level(
+    output_line(OutputLineKind.PROGRAM_MISSING), ATTEMPTED, FAILED
+)
+REFUSED_LOCALLY = with_level(
+    output_line(OutputLineKind.REFUSED_LOCALLY), EXECUTED, FAILED
+)
+NOT_FOUND = with_level(
+    output_line(OutputLineKind.NOT_FOUND, line_index=1), EXECUTED, FAILED
+)
+# `rg: command not found` for `pip install x` in `rg y && pip install x`.
+STOPPING_PROGRAM_MISSING = with_level(
+    StoppingLineEvidence(TOOL_CALL_KEY, 0, None, OutputLineKind.PROGRAM_MISSING),
+    ATTEMPTED,
+    FAILED,
+)
+
+# (case, evidence, whether the request ended on the machine, level certainty)
+LOCALLY_ENDED_CASES = [
+    ("own missing program", [PROGRAM_MISSING], True, CONFIRMED),
+    ("own refusal before a server", [REFUSED_LOCALLY], True, CONFIRMED),
+    ("refusal on a line that another command may have printed", [with_level(output_line(OutputLineKind.REFUSED_LOCALLY, is_shared=True), EXECUTED, FAILED, may_belong_to_another_request=True)], True, ASSUMED),
+    # `pip install --break-system-packages x || pip install x`, whose first try asked the index.
+    ("refusal beside a failure that asked a server", [NOT_FOUND, REFUSED_LOCALLY], False, CONFIRMED),
+    ("missing program below a failure that shows the program ran", [PROGRAM_MISSING, NOT_FOUND], False, ASSUMED),
+    ("missing program of an earlier command", [STOPPING_PROGRAM_MISSING], False, CONFIRMED),
+    ("call that did not run", [with_level(ExecutionStatusEvidence(TOOL_CALL_KEY, ExecutionStatus.NOT_RUN, is_shared_with_other_requests=False), ATTEMPTED, FAILED)], False, CONFIRMED),
+    # `pip download x` beside the refusal of `pip install y`, which prints `Successfully downloaded x`.
+    ("refusal beside a line that shows the run went on", [REFUSED_LOCALLY, with_level(output_line(OutputLineKind.PACKAGE_FILE_IN_FOLDER, line_index=1), EXECUTED, NOT_VISIBLE)], False, CONFIRMED),
+    # `pip install x` that is refused and then prints `Requirement already satisfied: x`.
+    ("refusal beside a line that nothing had to be sent", [REFUSED_LOCALLY, with_level(output_line(OutputLineKind.ALREADY_PRESENT, line_index=1), EXECUTED, NOT_NEEDED)], False, ASSUMED),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("case", "evidence_with_levels", "is_locally_ended", "level_certainty"),
+    LOCALLY_ENDED_CASES,
+    ids=[case for case, *_ in LOCALLY_ENDED_CASES],
+)
+def test_request_ended_on_the_machine_only_when_every_line_of_its_level_shows_it(
+    case: str,
+    evidence_with_levels: list[EvidenceWithLevel],
+    is_locally_ended: bool,
+    level_certainty: NetworkRequestResultCertainty,
+):
+    result, _ = decide(REQUEST_FOR_CONTENT, evidence_with_levels)
+
+    assert result.stop_reason == FAILED
+    assert (result.is_locally_ended, result.level_certainty) == (
+        is_locally_ended,
+        level_certainty,
+    )

@@ -455,7 +455,7 @@ def _rows_of_cause(
                 == UnknownNetworkRequestTargetReason.BUILT_IN_CODE
             ]
         case UpperBoundOnlyCause.CONFIRMED_REQUEST_NOT_KNOWN_AS_INTERNET:
-            # A confirmed request that is internet use, e.g. with a result `not_needed` that is assumed, falls through to the later causes.
+            # A confirmed request that is internet use, e.g. with a result `not_needed` that is assumed or one that is assumed to have ended on the machine under `pip: command not found`, falls through to the later causes.
             return [
                 row
                 for row in task_environment_rows

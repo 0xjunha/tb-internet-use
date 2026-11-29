@@ -158,6 +158,7 @@ def _result(
     *,
     index_in_tool_call: int = 0,
     uncertainty_reason: NetworkRequestUncertaintyReason | None = None,
+    is_locally_ended: bool = False,
 ) -> NetworkRequestResult:
     """Make the result of a request, which is uncertain before and after the evidence when given a reason."""
     certainty = (
@@ -183,6 +184,7 @@ def _result(
         level_certainty=level_certainty,
         evidence=evidence,
         assumption_reasons=assumption_reasons_for(level_certainty, evidence),
+        is_locally_ended=is_locally_ended,
     )
 
 
@@ -311,6 +313,7 @@ PACKAGE_WHOSE_PROGRAM_IS_MISSING = _result(
     FAILED,
     CONFIRMED,
     (_own_line(_call(4), 0, OutputLineKind.PROGRAM_MISSING),),
+    is_locally_ended=True,
 )
 # `pip install --index-url http://localhost:8080/ x`, which is not internet use.
 PACKAGE_FROM_LOCAL_HOST = _received_by_pip(_program("pip", "install"), "localhost")
@@ -546,15 +549,15 @@ def test_example_of_the_pipeline_example_reaches_its_last_table(
             ),
             (LOWER_AND_UPPER, LOWER_AND_UPPER),
         ),
-        # A confirmed request whose program is missing has a request in both bounds and received nothing, and a request to a local host counts in no bound.
+        # A confirmed request whose program is missing ended on the machine, and a request to a local host is no internet use, so the trial counts in no bound although its category has a row.
         (
             (PACKAGE_WHOSE_PROGRAM_IS_MISSING, PACKAGE_FROM_LOCAL_HOST),
             (
                 TrialCategoryMeasureRow(
-                    "t1", PACKAGE, TASK_ENVIRONMENT, LOWER_AND_UPPER, NEITHER
+                    "t1", PACKAGE, TASK_ENVIRONMENT, NEITHER, NEITHER
                 ),
             ),
-            (LOWER_AND_UPPER, NEITHER),
+            (NEITHER, NEITHER),
         ),
         # An uncertain request counts only in the upper bounds.
         (

@@ -80,6 +80,7 @@ from tb_internet_use.network_request_result.model import (
     SharedHttpStatusAssumptionReason,
     SharedOutputLineAssumptionReason,
     ShownContentEvidence,
+    StoppingLineEvidence,
     UnknownProgramOutputLinesAssumptionReason,
     UnknownRunBesideAssumptionReason,
 )
@@ -397,10 +398,29 @@ def line_evidence(
             line_index,
             None,
             kind,
-            is_shared_with_other_requests,
+            is_shared_with_other_requests=is_shared_with_other_requests,
         ),
         level,
         stop_reason,
+        assumption_reasons_from(
+            may_belong_to_another_request_reason,
+            rests_on_judgment_rule=rests_on_judgment_rule,
+        ),
+    )
+
+
+def stopping_line_evidence(
+    kind: OutputLineKind,
+    *,
+    may_belong_to_another_request_reason: NetworkRequestResultAssumptionReason
+    | None = None,
+    rests_on_judgment_rule: bool = False,
+) -> EvidenceWithLevel:
+    """Make the evidence of a line of command a at line 0 of `K1` that stopped the command b of the request, which shows `ATTEMPTED` with `FAILED`."""
+    return EvidenceWithLevel(
+        StoppingLineEvidence(K1, 0, None, kind),
+        ATTEMPTED,
+        FAILED,
         assumption_reasons_from(
             may_belong_to_another_request_reason,
             rests_on_judgment_rule=rests_on_judgment_rule,
@@ -1096,6 +1116,13 @@ def pip_install_a_b(
     [
         ("bash: pip: command not found", K.PROGRAM_MISSING, ATTEMPTED, FAILED, ()),
         (
+            "error: externally-managed-environment",
+            K.REFUSED_LOCALLY,
+            EXECUTED,
+            FAILED,
+            (),
+        ),
+        (
             "[notice] A new release of pip is available: 23.0 -> 24.0",
             K.VERSION_NOTICE,
             EXECUTED,
@@ -1103,7 +1130,7 @@ def pip_install_a_b(
             (RULE_3,),
         ),
     ],
-    ids=["missing program", "run without visible output"],
+    ids=["missing program", "refused before a server", "run without visible output"],
 )
 def test_line_that_shows_only_a_fact_of_one_command_holds_for_each_of_its_requests(
     line: str,
@@ -2536,9 +2563,7 @@ def test_missing_program_of_a_stops_b_as_a_fact(words_of_a: str, a_has_request: 
         places=(place(K1, (K1, (0, 1))),),
         output_line_owners=(output_line_owners,),
     )
-    assert decided.evidence_with_levels == (
-        line_evidence(K.PROGRAM_MISSING, ATTEMPTED, FAILED),
-    )
+    assert decided.evidence_with_levels == (stopping_line_evidence(K.PROGRAM_MISSING),)
     assert decided.judgment_rule_use_counts == Counter()
 
 
@@ -2554,10 +2579,8 @@ def test_missing_program_of_a_may_belong_to_another_command_with_that_program():
         output_line_owners=(owned(K1, "bash: rg: command not found"),),
     )
     assert decided.evidence_with_levels == (
-        line_evidence(
+        stopping_line_evidence(
             K.PROGRAM_MISSING,
-            ATTEMPTED,
-            FAILED,
             may_belong_to_another_request_reason=MissingProgramOfAnotherCommandAssumptionReason(),
         ),
     )
@@ -2625,9 +2648,7 @@ def test_failure_of_a_before_a_server_stops_b_by_a_rule():
         output_line_owners=(output_line_owners,),
     )
     assert decided.evidence_with_levels == (
-        line_evidence(
-            K.CONNECTION_FAILED, ATTEMPTED, FAILED, rests_on_judgment_rule=True
-        ),
+        stopping_line_evidence(K.CONNECTION_FAILED, rests_on_judgment_rule=True),
     )
     assert decided.judgment_rule_use_counts == Counter({RULE_15: 1})
 

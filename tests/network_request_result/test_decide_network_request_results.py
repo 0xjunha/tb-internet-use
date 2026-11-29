@@ -624,7 +624,7 @@ def test_decides_whole_results_of_made_up_inputs(
     decided = _decided(steps)
 
     assert decided.results == tuple(
-        NetworkRequestResult(network_request, *expected_result)
+        NetworkRequestResult(network_request, *expected_result, is_locally_ended=False)
         for network_request, expected_result in zip(
             steps.network_requests, expected_results, strict=True
         )
@@ -1130,6 +1130,7 @@ def test_a_request_of_the_last_known_content_of_a_file_gets_no_line_and_leaves_t
         level_certainty=_CONFIRMED,
         evidence=(),
         assumption_reasons=(),
+        is_locally_ended=False,
     )
     assert code_result.network_request.uncertainty_reason == (
         NetworkRequestUncertaintyReason.FILE_MAY_HOLD_OTHER_CONTENT
@@ -1176,3 +1177,70 @@ def test_the_text_of_a_result_is_no_content_of_a_request_whose_option_sends_it_t
 
     assert result.network_request.received_content_destination == ContentSaved(None)
     assert result.evidence == (_exit_zero(1),)
+
+
+# (case, command, output, `is_locally_ended` and `level_certainty` of each request in order)
+LOCALLY_ENDED_CASES = [
+    ("refusal of one command", "pip install x", "error: externally-managed-environment", ((True, _CONFIRMED),)),
+    ("refusal of one command for two packages", "pip install a b", "error: externally-managed-environment", ((True, _CONFIRMED), (True, _CONFIRMED))),
+    ("missing program", "pip install x", "bash: pip: command not found", ((True, _CONFIRMED),)),
+    # The first try asked the index, so neither try ended on the machine although the second was refused.
+    (
+        "retry after a failure that asked a server",
+        "pip install --break-system-packages x || pip install x || true",
+        "ERROR: No matching distribution found for x\nerror: externally-managed-environment",
+        ((False, _ASSUMED), (False, _ASSUMED)),
+    ),
+    # Either pip may have printed the refusal, but only `pip download` prints that its file is in the folder, so it went on.
+    (
+        "refusal beside a download of another command",
+        "pip install y 2>&1 | tail -1; pip download --no-deps -d /tmp/w x 2>&1 | tail -1",
+        "hint: See PEP 668 for the detailed specification.\nSuccessfully downloaded x",
+        ((True, _ASSUMED), (False, _CONFIRMED)),
+    ),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("case", "command", "output", "expected"),
+    LOCALLY_ENDED_CASES,
+    ids=[case for case, *_ in LOCALLY_ENDED_CASES],
+)
+def test_a_request_ended_on_the_machine_only_when_its_lines_at_its_level_all_show_it(
+    case: str,
+    command: str,
+    output: str,
+    expected: tuple[tuple[bool, NetworkRequestResultCertainty], ...],
+):
+    steps = _steps(_bash_call(1, command, output, returncode=1))
+
+    decided = _decided(steps)
+
+    assert (
+        tuple(
+            (result.is_locally_ended, result.level_certainty)
+            for result in decided.results
+        )
+        == expected
+    )
+
+
+def test_a_refusal_of_pip_is_no_line_of_code_whose_lines_are_not_known():
+    steps = _steps(
+        _bash_call(
+            1,
+            "timeout 15 pip install x | tail -3; timeout 10 python3 -c \"import urllib.request; print(urllib.request.urlopen('https://pypi.org').status)\"",
+            "error: externally-managed-environment\nhint: See PEP 668 for the detailed specification.\n200",
+        )
+    )
+
+    decided = _decided(steps)
+
+    pip_result, code_result = decided.results
+    assert (pip_result.level, pip_result.is_locally_ended) == (_EXECUTED, True)
+    assert not code_result.is_locally_ended
+    assert not any(
+        isinstance(evidence, OutputLineEvidence)
+        and evidence.kind == OutputLineKind.REFUSED_LOCALLY
+        for evidence in code_result.evidence
+    )

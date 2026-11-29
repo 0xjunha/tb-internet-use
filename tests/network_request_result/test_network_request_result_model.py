@@ -32,6 +32,7 @@ from tb_internet_use.network_request_result.model import (
     OutputLineEvidence,
     OutputLineKind,
     SharedOutputLineAssumptionReason,
+    StoppingLineEvidence,
 )
 from tb_internet_use.tool_call.model import ToolCallKey
 
@@ -112,6 +113,7 @@ def build_network_request_result(
     evidence: tuple[NetworkRequestResultEvidence, ...] = (EXIT_CODE_EVIDENCE,),
     level_certainty: NetworkRequestResultCertainty = NetworkRequestResultCertainty.CONFIRMED,
     assumption_reasons: tuple[NetworkRequestResultAssumptionReason, ...] = (),
+    is_locally_ended: bool = False,
 ) -> NetworkRequestResult:
     return NetworkRequestResult(
         network_request=network_request,
@@ -121,6 +123,7 @@ def build_network_request_result(
         level_certainty=level_certainty,
         evidence=evidence,
         assumption_reasons=assumption_reasons,
+        is_locally_ended=is_locally_ended,
     )
 
 
@@ -354,3 +357,55 @@ def test_network_request_result_accepts_a_shared_output_line_reason_that_names_a
         level_certainty=NetworkRequestResultCertainty.ASSUMED,
         assumption_reasons=(SHARED_OUTPUT_LINE_REASON, JudgmentRuleAssumptionReason()),
     )
+
+
+# pip's `error: externally-managed-environment` under `pip install x`.
+REFUSED_LOCALLY_LINE_EVIDENCE = OutputLineEvidence(
+    TOOL_CALL_KEY, 0, None, OutputLineKind.REFUSED_LOCALLY, False
+)
+
+
+@pytest.mark.parametrize(
+    ("stop_reason", "evidence"),
+    [
+        (NOT_VISIBLE, (EXIT_CODE_EVIDENCE, REFUSED_LOCALLY_LINE_EVIDENCE)),
+        (FAILED, (OWN_OUTPUT_LINE_EVIDENCE,)),
+        (
+            FAILED,
+            (
+                StoppingLineEvidence(
+                    TOOL_CALL_KEY, 0, None, OutputLineKind.PROGRAM_MISSING
+                ),
+            ),
+        ),
+    ],
+    ids=[
+        "no failure",
+        "a failure of another kind",
+        "a missing program of an earlier command",
+    ],
+)
+def test_network_request_result_refuses_a_request_that_ended_on_the_machine_without_a_failure_and_a_line_that_shows_it(
+    stop_reason: NetworkRequestResultStopReason,
+    evidence: tuple[NetworkRequestResultEvidence, ...],
+):
+    with pytest.raises(ValueError, match="ended on the machine"):
+        build_network_request_result(
+            build_network_request(),
+            level=EXECUTED,
+            stop_reason=stop_reason,
+            evidence=evidence,
+            is_locally_ended=True,
+        )
+
+
+def test_network_request_result_accepts_a_request_that_ended_on_the_machine_by_a_line_of_its_own():
+    result = build_network_request_result(
+        build_network_request(),
+        level=EXECUTED,
+        stop_reason=FAILED,
+        evidence=(REFUSED_LOCALLY_LINE_EVIDENCE,),
+        is_locally_ended=True,
+    )
+
+    assert result.is_locally_ended

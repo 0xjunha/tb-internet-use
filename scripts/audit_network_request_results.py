@@ -68,6 +68,7 @@ from tb_internet_use.network_request_result.model import (
     ProgramExitCodeMeaning,
     SharedOutputLineAssumptionReason,
     ShownContentEvidence,
+    StoppingLineEvidence,
     UnreadablePackageNamesText,
     UnusedOutputLineReason,
 )
@@ -179,7 +180,7 @@ _REPORT_VIEW_BY_STOP_REASON = {
 # The levels from the lowest, to rank the evidence of a result in `_strongest_evidence_of`.
 _LEVELS_IN_ORDER = (_ATTEMPTED, _EXECUTED, _REACHED, _RECEIVED)
 # The level and stop reason that a line of each kind shows, with the provisional choice of each judgment rule, read again here since a result keeps no level of its evidence. Lines of status codes, of content received, of a download beside an install or a saved package file, of an install by pip or apt of a named package and of a package file of the named package that pip added to the destination folder are read in `_level_and_stop_reason_of_evidence`.
-_LEVEL_AND_STOP_REASON_BY_OUTPUT_LINE_KIND = {
+LEVEL_AND_STOP_REASON_BY_OUTPUT_LINE_KIND = {
     OutputLineKind.PROGRAM_MISSING: (_ATTEMPTED, _FAILED),
     OutputLineKind.NAME_NOT_RESOLVED: (_EXECUTED, _FAILED),
     OutputLineKind.CONNECTION_FAILED: (_EXECUTED, _FAILED),
@@ -859,16 +860,16 @@ class TrialChecker:
         shared_by_place: dict[_LinePlace, bool] = {}
         for result in self.network_request_results:
             for evidence in result.evidence:
-                if isinstance(evidence, OutputLineEvidence):
+                if isinstance(evidence, OutputLineEvidence | StoppingLineEvidence):
                     place = (
                         evidence.showing_tool_call_key,
                         evidence.line_index,
                         evidence.line_index_in_json_string,
                     )
                     # A line is evidence of one request when any result has it without sharing.
-                    shared_by_place[place] = shared_by_place.get(place, True) and (
-                        evidence.is_shared_with_other_requests
-                    )
+                    shared_by_place[place] = shared_by_place.get(
+                        place, True
+                    ) and _is_evidence_shared(evidence)
         trial_audit.add_sides(
             "matched_lines_equal_evidence_lines_and_unused_lines",
             len(self.output_line_meaning_by_place),
@@ -1212,7 +1213,8 @@ class TrialChecker:
                 self._evidence_kind_of(result, strongest_evidence), "strongest"
             ] += 1
         if not any(
-            isinstance(evidence, OutputLineEvidence) for evidence in result.evidence
+            isinstance(evidence, OutputLineEvidence | StoppingLineEvidence)
+            for evidence in result.evidence
         ) and self._has_shown_output(result.network_request):
             trial_audit.list_counts[
                 _NO_TRACE_REQUESTS, _means_of(result.network_request)
@@ -1278,6 +1280,8 @@ class TrialChecker:
                 else f" {status_code}"
             )
             return f"output line {evidence.kind.value}{status_range}"
+        if isinstance(evidence, StoppingLineEvidence):
+            return f"stopping line {evidence.kind.value}"
         if isinstance(evidence, HttpStatusEvidence):
             return (
                 "http status 100-399"
@@ -1348,6 +1352,8 @@ class TrialChecker:
                 if evidence.execution_status == ExecutionStatus.NOT_RUN
                 else (_EXECUTED, _NOT_VISIBLE)
             )
+        if isinstance(evidence, StoppingLineEvidence):
+            return _ATTEMPTED, _FAILED
         if isinstance(evidence, ShownContentEvidence | FileUseEvidence):
             return success_level, None
         if isinstance(evidence, ExitCodeEvidence):
@@ -1388,7 +1394,7 @@ class TrialChecker:
             or self._is_saved_line_of_pip_for_named_package(result, evidence)
         ):
             return success_level, None
-        return _LEVEL_AND_STOP_REASON_BY_OUTPUT_LINE_KIND[evidence.kind]
+        return LEVEL_AND_STOP_REASON_BY_OUTPUT_LINE_KIND[evidence.kind]
 
     def _rules_keeping_out_of_lower_bound_of(
         self, result: NetworkRequestResult

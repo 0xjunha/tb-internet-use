@@ -187,6 +187,7 @@ def _result(
         level_certainty=ASSUMED if assumption_reasons else CONFIRMED,
         evidence=evidence,
         assumption_reasons=assumption_reasons,
+        is_locally_ended=False,
     )
 
 

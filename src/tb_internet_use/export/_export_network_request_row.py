@@ -21,6 +21,8 @@ The request bound comes from the first condition below that fits it.
 - Not internet use gives `NEITHER`.
 - A confirmed `NOT_NEEDED` result gives `NEITHER`, since a request that did not need to be sent is left out of the share of trials that have a request.
 - An assumed `NOT_NEEDED` result is decided by a judgment rule.
+- A confirmed result that ended on the machine before any connection, as `NetworkRequestResult.is_locally_ended` says, gives `NEITHER`, since such a request was never sent to the internet, e.g. `pip install x` under `bash: pip: command not found` or pip's `error: externally-managed-environment`. A command that an earlier command stopped in `a && b` did not end so, e.g. `pip install y` in `rg x && pip install y` under `rg: command not found`, and neither did a call that did not run.
+- An assumed result that ended on the machine is decided by a judgment rule.
 - Unknown internet use or an uncertain request gives `UPPER_ONLY`.
 - Any other request gives `LOWER_AND_UPPER`, whatever its level, e.g. also `test -f x || curl -s u -o x`, which nothing shows to have run.
 
@@ -55,6 +57,7 @@ from tb_internet_use.export._export_network_request_category import (
 from tb_internet_use.export._redact_credentials import redact_credentials
 from tb_internet_use.export.judgment_rules import (
     treat_assumed_failure_as_possibly_received,
+    treat_assumed_locally_ended_result_as_upper_bound_only,
     treat_assumed_not_needed_result_as_upper_bound_only,
     treat_dotted_host_name_without_public_host_row_as_unknown_internet_use,
     treat_host_name_with_empty_label_as_unknown_internet_use,
@@ -119,6 +122,7 @@ from tb_internet_use.network_request_result.model import (
     NetworkRequestResultStopReason,
     OutputLineEvidence,
     ShownContentEvidence,
+    StoppingLineEvidence,
 )
 from tb_internet_use.tool_call.model import ToolCallKey
 
@@ -612,19 +616,16 @@ def _evidence_text_from_evidence(evidence: NetworkRequestResultEvidence) -> str:
     """Give one piece of evidence as a short text that says where it is in the trajectory and what it shows, e.g. `line 0 of call 12.0, name_not_resolved` or `exit code 0 of call 3.0, shared`.
 
     The text of an output line is not copied, so no credential in it reaches the row.
+    `of an earlier command` follows the kind of a line of a command that the request's command runs only after, e.g. `line 0 of call 3.0, program_missing, of an earlier command` for `pip install y` in `rg x && pip install y`.
     `shared` ends the text of evidence that other requests share.
     """
     match evidence:
-        case OutputLineEvidence(line_index_in_json_string=None):
-            text = f"line {evidence.line_index} of call {_tool_call_key_text_of(evidence.showing_tool_call_key)}, {evidence.kind}"
+        case OutputLineEvidence():
             return _evidence_text_with_shared_mark_of(
-                text, evidence.is_shared_with_other_requests
+                _output_line_text_of(evidence), evidence.is_shared_with_other_requests
             )
-        case OutputLineEvidence(line_index_in_json_string=line_index_in_json_string):
-            text = f"line {evidence.line_index} of call {_tool_call_key_text_of(evidence.showing_tool_call_key)}, line {line_index_in_json_string} of its output string, {evidence.kind}"
-            return _evidence_text_with_shared_mark_of(
-                text, evidence.is_shared_with_other_requests
-            )
+        case StoppingLineEvidence():
+            return f"{_output_line_text_of(evidence)}, of an earlier command"
         case HttpStatusEvidence():
             return f"http status {evidence.http_status} of call {_tool_call_key_text_of(evidence.showing_tool_call_key)}"
         case ExitCodeEvidence():
@@ -644,6 +645,16 @@ def _evidence_text_from_evidence(evidence: NetworkRequestResultEvidence) -> str:
             return text
         case ShownContentEvidence():
             return f"content shown in call {_tool_call_key_text_of(evidence.showing_tool_call_key)}"
+
+
+def _output_line_text_of(evidence: OutputLineEvidence | StoppingLineEvidence) -> str:
+    """Give where a line of evidence is and its kind, e.g. `line 0 of call 12.0, name_not_resolved` or `line 4 of call 12.1, line 2 of its output string, downloaded`."""
+    place_text = f"line {evidence.line_index} of call {_tool_call_key_text_of(evidence.showing_tool_call_key)}"
+    if evidence.line_index_in_json_string is not None:
+        place_text += (
+            f", line {evidence.line_index_in_json_string} of its output string"
+        )
+    return f"{place_text}, {evidence.kind}"
 
 
 def _evidence_text_with_shared_mark_of(
@@ -746,7 +757,8 @@ def _request_measure_bound_of(
 ) -> MeasureBound:
     """Give the bounds in which the request makes its trial count as one that has a request, by the first condition of the module docstring that fits it.
 
-    The level and the evidence are not read, since a request is confirmed by knowledge of what made it, and how far it got matters only for the received bound.
+    Of the result only `NetworkRequestResult.is_locally_ended` is read beside `NOT_NEEDED`, to tell a request that ended on the machine before any connection, which was never sent, e.g. `pip install x` under `bash: pip: command not found`. Otherwise how far a request got matters only for the received bound, since a request is confirmed by knowledge of what made it.
+    A bound from such a result is never stronger than one of the conditions after it, e.g. an assumed result of unknown internet use stays `UPPER_ONLY`.
     """
     if is_internet_use is False:
         return MeasureBound.NEITHER
@@ -757,6 +769,17 @@ def _request_measure_bound_of(
         ):
             return MeasureBound.NEITHER
         if treat_assumed_not_needed_result_as_upper_bound_only(
+            network_request_result, use_counts=judgment_rule_use_counts
+        ):
+            return MeasureBound.UPPER_ONLY
+        return MeasureBound.NEITHER
+    if network_request_result.is_locally_ended:
+        if (
+            network_request_result.level_certainty
+            == NetworkRequestResultCertainty.CONFIRMED
+        ):
+            return MeasureBound.NEITHER
+        if treat_assumed_locally_ended_result_as_upper_bound_only(
             network_request_result, use_counts=judgment_rule_use_counts
         ):
             return MeasureBound.UPPER_ONLY

@@ -29,6 +29,7 @@ from tb_internet_use.export import export_rows
 from tb_internet_use.export import judgment_rules as export_judgment_rules
 from tb_internet_use.export.judgment_rules import (
     treat_assumed_failure_as_possibly_received,
+    treat_assumed_locally_ended_result_as_upper_bound_only,
     treat_assumed_not_needed_result_as_upper_bound_only,
     treat_discarded_content_as_connectivity_check,
     treat_dotted_host_name_without_public_host_row_as_unknown_internet_use,
@@ -86,10 +87,17 @@ from tb_internet_use.network_request.model import (
     UnknownNetworkRequestTargetReason,
 )
 from tb_internet_use.network_request.parse_host_name import parse_host_name
-from tb_internet_use.network_request_result.model import NetworkRequestResultCertainty
+from tb_internet_use.network_request_result.model import (
+    LOCALLY_ENDED_OUTPUT_LINE_KINDS,
+    NetworkRequestResultCertainty,
+    NetworkRequestResultLevel,
+    NetworkRequestResultStopReason,
+    OutputLineKind,
+)
 
 # `python -I` leaves the folder of this script off `sys.path`, so the script puts it there to import the modules beside it.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from audit_network_request_results import LEVEL_AND_STOP_REASON_BY_OUTPUT_LINE_KIND
 from run_pipeline import (
     NETWORK_REQUEST_RESULTS_DIR_NAME,
     KeyCountTotal,
@@ -148,7 +156,7 @@ EQUATIONS = (
     "text_cells_with_unredacted_fragment",
     # Rows whose `request_measure_bound` is `lower_and_upper` and that are not internet use or not a confirmed request beside 0.
     "lower_bound_rows_that_are_not_confirmed_internet_use",
-    # Rows of a confirmed request that is internet use, whose `result_view` is not `not_needed` and whose `request_measure_bound` is not `lower_and_upper`, beside 0.
+    # Rows of a confirmed request that is internet use, whose `result_view` is not `not_needed`, that did not end on the machine by a line of a missing program or a refusal before a server of its own command and whose `request_measure_bound` is not `lower_and_upper`, beside 0.
     "needed_confirmed_internet_use_rows_outside_the_lower_bound",
     # Lines of `task_category_measures.csv` whose counts break received lower ≤ request lower ≤ request upper ≤ trials, or received upper ≤ request upper, beside 0.
     "task_lines_whose_counts_are_out_of_order",
@@ -159,6 +167,8 @@ EQUATIONS = (
     # `TrialRow`s beside the `trial_count` of each task with a line, plus the `TrialRow`s of the tasks without one.
     "trial_rows_equal_trials_of_tasks_with_lines_and_without",
 )
+# The values of the kinds of output line, which name the kind of a line in the `evidence` column.
+_OUTPUT_LINE_KIND_VALUES = {kind.value for kind in OutputLineKind}
 # The columns of a request row that hold text of the trajectory, which `redact_credentials` covers.
 TEXT_COLUMNS = ("target", "host_names", "made_by", "source")
 _URL_OR_REPOSITORY = (
@@ -439,6 +449,10 @@ def situation_counts_of(
         is not False
         and row.result_view == NetworkRequestResultView.NOT_NEEDED
         and row.level_certainty == NetworkRequestResultCertainty.ASSUMED,
+        treat_assumed_locally_ended_result_as_upper_bound_only: row.is_internet_use
+        is not False
+        and row.level_certainty == NetworkRequestResultCertainty.ASSUMED
+        and _is_locally_ended_row(row),
         treat_assumed_failure_as_possibly_received: row.request_measure_bound
         != MeasureBound.NEITHER
         and row.result_view == NetworkRequestResultView.NOT_RECEIVED
@@ -506,9 +520,39 @@ def situation_counts_of(
     counts["needed_confirmed_internet_use_rows_outside_the_lower_bound"] = int(
         _is_confirmed_internet_use(row)
         and row.result_view != NetworkRequestResultView.NOT_NEEDED
+        and not _is_locally_ended_row(row)
         and row.request_measure_bound != MeasureBound.LOWER_AND_UPPER
     )
     return counts
+
+
+def _is_locally_ended_row(row: NetworkRequestRow) -> bool:
+    """Tell whether the `evidence` column of a failed row shows that its request ended on the machine before any connection, as `NetworkRequestResult.is_locally_ended` should say, read from the kinds of its own lines and the level and stop reason that `LEVEL_AND_STOP_REASON_BY_OUTPUT_LINE_KIND` of the result audit gives each kind.
+
+    Every own line at the level of the row has a kind of `LOCALLY_ENDED_OUTPUT_LINE_KINDS`, and one does, e.g. `line 0 of call 3.0, program_missing` at `attempted`. A line of an earlier command, which ends with `of an earlier command`, is no own line.
+    The text holds no status code, so a bare number at `executed` counts as a failure there, since only `000` gives that level. Lines of the other kinds without a row of the table show a level above `executed`, e.g. an HTTP status.
+    """
+    if row.stop_reason != NetworkRequestResultStopReason.FAILED:
+        return False
+    line_kinds_at_level: set[OutputLineKind] = set()
+    for piece in row.evidence.split("; "):
+        if not piece.startswith("line ") or piece.endswith(", of an earlier command"):
+            continue
+        kind = next(
+            OutputLineKind(part)
+            for part in piece.split(", ")
+            if part in _OUTPUT_LINE_KIND_VALUES
+        )
+        level_and_stop_reason = (
+            (NetworkRequestResultLevel.EXECUTED, NetworkRequestResultStopReason.FAILED)
+            if kind == OutputLineKind.BARE_STATUS_CODE
+            else LEVEL_AND_STOP_REASON_BY_OUTPUT_LINE_KIND.get(kind)
+        )
+        if level_and_stop_reason is not None and level_and_stop_reason[0] == row.level:
+            line_kinds_at_level.add(kind)
+    return bool(line_kinds_at_level) and line_kinds_at_level <= (
+        LOCALLY_ENDED_OUTPUT_LINE_KINDS
+    )
 
 
 def _is_url_without_path_or_query(target: str, host_names: Sequence[str]) -> bool:

@@ -40,6 +40,7 @@ from tb_internet_use.network_request_result._decide_output_line_owners import (
     stopping_command_ids_of,
 )
 from tb_internet_use.network_request_result.model import (
+    LOCALLY_ENDED_OUTPUT_LINE_KINDS,
     EvidenceWithLevel,
     ExecutionStatusEvidence,
     ExitCodeEvidence,
@@ -61,6 +62,7 @@ from tb_internet_use.network_request_result.model import (
     SharedHttpStatusAssumptionReason,
     SharedOutputLineAssumptionReason,
     ShownContentEvidence,
+    StoppingLineEvidence,
     UnknownProgramOutputLines,
     UnknownProgramOutputLinesAssumptionReason,
     UnknownRunBesideAssumptionReason,
@@ -183,7 +185,9 @@ def decide_network_request_result_evidence(
             for call_index, tool_call_key in enumerate(expanded_tool_call_by_key)
         },
         has_failed_line=any(
-            isinstance(evidence_with_level.evidence, OutputLineEvidence)
+            isinstance(
+                evidence_with_level.evidence, OutputLineEvidence | StoppingLineEvidence
+            )
             and evidence_with_level.stop_reason == _FAILED
             for evidence_with_level in (*output_line_evidence, *execution_evidence)
         ),
@@ -203,7 +207,7 @@ def _output_line_evidence_of(
 ) -> list[EvidenceWithLevel]:
     """Find the evidence of each line that the request owns, in the order of `output_line_owners`.
 
-    The line may belong to another request when it has several owners, unless it shows only that their one command ran or that its program is missing, and, whether or not it has several owners, when the request's run has no known lines, e.g. `HTTP/1.1 200 OK` under `mytool https://a.org/x`, or when any program prints it and a run that is not read reaches its place, e.g. `Connection refused` under `curl -s u; ./test.sh`.
+    The line may belong to another request when it has several owners, unless it shows only that their one command ran, that its program is missing or that its program refused before asking a server, and, whether or not it has several owners, when the request's run has no known lines, e.g. `HTTP/1.1 200 OK` under `mytool https://a.org/x`, or when any program prints it and a run that is not read reaches its place, e.g. `Connection refused` under `curl -s u; ./test.sh`.
     The last two ask `treat_line_that_unknown_printer_may_have_printed_as_shared`. A line that only named programs print, one of them a printing program of the run, stays the request's own beside a run that is not read, e.g. `npm ERR! code E404` under `npx tsc`.
     A line in a place that may show file content or page text asks `treat_line_beside_shown_file_or_page_text_as_not_a_trace`.
     A download line of a package file beside a line of a finished install or of a saved package file shows that the content arrived, e.g. `Downloading x-1.0.whl (125 kB)` and `Successfully installed x-1.0`, as `_download_and_install_or_save_line_indexes_of` finds them, so those lines show RECEIVED, or REACHED for a request that asks for no content, before any rule is asked of their level. Such a line that other requests own too stays shared, those of its command as well as those of other commands, e.g. `Setting up curl (7.88)` under `apt-get update && apt-get install -y curl`.
@@ -280,7 +284,7 @@ def _output_line_evidence_of(
             )
         rests_on_judgment_rule = rests_on_judgment_rule or is_beside_shown_text
         is_shared_with_other_requests = len(owner_network_requests) > 1
-        # A missing program and a run are facts about the whole command, so a line that shows only them holds for each request of that command, e.g. both of `pip install a b` under `pip: command not found`.
+        # A missing program, a refusal before a server and a run are facts about the whole command, so a line that shows only them holds for each request of that command, e.g. both of `pip install a b` under `pip: command not found` or under pip's `error: externally-managed-environment`.
         may_belong_to_another_request_reasons: tuple[
             NetworkRequestResultAssumptionReason, ...
         ] = (
@@ -294,7 +298,7 @@ def _output_line_evidence_of(
             if is_shared_with_other_requests
             and not (
                 (
-                    output_line_meaning.kind == OutputLineKind.PROGRAM_MISSING
+                    output_line_meaning.kind in LOCALLY_ENDED_OUTPUT_LINE_KINDS
                     or (level, stop_reason) == (_EXECUTED, _NOT_VISIBLE)
                 )
                 and _are_requests_of_one_command(owner_network_requests)
@@ -835,7 +839,7 @@ def _stopping_line_evidence_of(
         stopping_command_ids = _deciding_command_ids_of(ran_commands, command_id)
         stopping_line_evidence.append(
             EvidenceWithLevel(
-                _output_line_evidence_of_stopping_line(output_line_owners_of_line),
+                _stopping_line_evidence_from(output_line_owners_of_line),
                 _ATTEMPTED,
                 _FAILED,
                 assumption_reasons=(MissingProgramOfAnotherCommandAssumptionReason(),)
@@ -875,7 +879,7 @@ def _stopping_line_evidence_of(
     ):
         return [
             EvidenceWithLevel(
-                _output_line_evidence_of_stopping_line(output_line_owners_of_line),
+                _stopping_line_evidence_from(output_line_owners_of_line),
                 _ATTEMPTED,
                 _FAILED,
                 assumption_reasons=(JudgmentRuleAssumptionReason(),),
@@ -1424,17 +1428,16 @@ def _is_written_by_another_request(
     )
 
 
-def _output_line_evidence_of_stopping_line(
+def _stopping_line_evidence_from(
     output_line_owners: OutputLineOwners,
-) -> OutputLineEvidence:
-    """Give the evidence of a line of command a for the request of command b that a stopped, which no other request shares since it is about b."""
+) -> StoppingLineEvidence:
+    """Give the evidence of a line of command a for the request of command b that a stopped."""
     output_line_with_meaning = output_line_owners.output_line_with_meaning
-    return OutputLineEvidence(
+    return StoppingLineEvidence(
         showing_tool_call_key=output_line_with_meaning.showing_tool_call_key,
         line_index=output_line_with_meaning.line_index,
         line_index_in_json_string=output_line_with_meaning.line_index_in_json_string,
         kind=output_line_with_meaning.output_line_meaning.kind,
-        is_shared_with_other_requests=False,
     )
 
 

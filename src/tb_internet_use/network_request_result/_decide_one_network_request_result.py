@@ -18,6 +18,7 @@ from tb_internet_use.network_request_result.judgment_rules import (
     treat_stop_reasons_of_one_level_as_first_in_fixed_order,
 )
 from tb_internet_use.network_request_result.model import (
+    LOCALLY_ENDED_OUTPUT_LINE_KINDS,
     EvidenceWithLevel,
     ExitCodeEvidence,
     HttpStatusEvidence,
@@ -29,6 +30,7 @@ from tb_internet_use.network_request_result.model import (
     NetworkRequestResultStopReason,
     OutputLineEvidence,
     OutputLineKind,
+    StoppingLineEvidence,
 )
 
 # The levels from the lowest to the highest, so that the order does not rest on how the values of the enum are spelled.
@@ -105,6 +107,7 @@ def decide_one_network_request_result(
         assumption_reasons=_assumption_reasons_of(
             level_and_stop_reason, evidence_with_levels, level_certainty
         ),
+        is_locally_ended=_is_locally_ended(level_and_stop_reason, evidence_with_levels),
     )
 
 
@@ -177,7 +180,9 @@ def _level_and_stop_reason_for(
         if evidence_with_level.level == level
     ]
     leaves_out_evidence_that_may_belong_to_another_request = any(
-        isinstance(evidence_with_level.evidence, OutputLineEvidence)
+        isinstance(
+            evidence_with_level.evidence, OutputLineEvidence | StoppingLineEvidence
+        )
         and not evidence_with_level.may_belong_to_another_request
         for evidence_with_level in evidence_at_level
     )
@@ -297,6 +302,28 @@ def _assumption_reasons_of(
         for evidence_with_level in deciding_evidence_with_levels:
             assumption_reasons += evidence_with_level.assumption_reasons
     return tuple(dict.fromkeys(assumption_reasons))
+
+
+def _is_locally_ended(
+    level_and_stop_reason: _LevelAndStopReason,
+    evidence_with_levels: Sequence[EvidenceWithLevel],
+) -> bool:
+    """Tell whether the request ended on the machine before any connection, i.e. it failed at a level where every line of its own run shows that its program is missing or refused before asking a server, and at least one line does.
+
+    A line of another kind at that level shows that the run went on, so the request did not end on the machine. E.g. `pip install --break-system-packages x || pip install x` above `No matching distribution found for x` and pip's `error: externally-managed-environment` did not, since the first try asked the index, and neither did `pip download x` that owns the refusal of a `pip install y` beside it and prints `Successfully downloaded x`.
+    A line of an earlier command that stopped it in `a && b` is a `StoppingLineEvidence` and does not count, and neither does a line of a lower level, e.g. a missing program beside a line that shows the program ran.
+    """
+    if level_and_stop_reason.stop_reason != NetworkRequestResultStopReason.FAILED:
+        return False
+    line_kinds_at_level = {
+        evidence_with_level.evidence.kind
+        for evidence_with_level in evidence_with_levels
+        if isinstance(evidence_with_level.evidence, OutputLineEvidence)
+        and evidence_with_level.level == level_and_stop_reason.level
+    }
+    return bool(line_kinds_at_level) and line_kinds_at_level <= (
+        LOCALLY_ENDED_OUTPUT_LINE_KINDS
+    )
 
 
 def _request_certainty_after_evidence_of(

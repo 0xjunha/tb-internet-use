@@ -77,7 +77,8 @@ class NetworkRequestRow:
     sender: NetworkRequestSender
     result_view: NetworkRequestResultView
     # The bounds of the main measure in which this row makes its trial count as one that has a request of its category.
-    # `LOWER_AND_UPPER` for internet use by a request that is confirmed after the evidence, whatever its level, e.g. also when nothing shows that it ran. A `NOT_NEEDED` result is the exception. It is `NEITHER` when confirmed, and when assumed it is what `treat_assumed_not_needed_result_as_upper_bound_only` decides.
+    # `LOWER_AND_UPPER` for internet use by a request that is confirmed after the evidence, whatever its level, e.g. also when nothing shows that it ran. A `NOT_NEEDED` result is one exception. It is `NEITHER` when confirmed, and when assumed it is what `treat_assumed_not_needed_result_as_upper_bound_only` decides.
+    # A result that ended on the machine before any connection is the other, since such a request was never sent, e.g. `pip install x` under `bash: pip: command not found` of its own command or under pip's `error: externally-managed-environment`. It is `NEITHER` when confirmed, and when assumed it is what `treat_assumed_locally_ended_result_as_upper_bound_only` decides.
     request_measure_bound: MeasureBound
     # The bounds in which this row makes its trial count as one that received something of its category, by its own result alone.
     received_measure_bound: MeasureBound

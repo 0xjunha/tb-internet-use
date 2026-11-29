@@ -13,6 +13,7 @@ from tb_internet_use.expanded_tool_call.model import (
 )
 from tb_internet_use.export.judgment_rules import (
     treat_assumed_failure_as_possibly_received,
+    treat_assumed_locally_ended_result_as_upper_bound_only,
     treat_assumed_not_needed_result_as_upper_bound_only,
     treat_discarded_content_as_connectivity_check,
     treat_host_name_with_empty_label_as_unknown_internet_use,
@@ -141,6 +142,7 @@ def _assumed_result(
         assumption_reasons=(
             SharedOutputLineAssumptionReason(ToolCallKey("t1", "main", 1, 0), 0, None),
         ),
+        is_locally_ended=output_line_kind == OutputLineKind.REFUSED_LOCALLY,
     )
 
 
@@ -388,6 +390,15 @@ JUDGMENT_RULE_CASES: list[tuple[Callable[..., object], tuple[object, ...], objec
             _assumed_result(
                 NetworkRequestResultStopReason.NOT_NEEDED,
                 OutputLineKind.ALREADY_PRESENT,
+            ),
+        ),
+        True,
+    ),
+    (
+        treat_assumed_locally_ended_result_as_upper_bound_only,
+        (
+            _assumed_result(
+                NetworkRequestResultStopReason.FAILED, OutputLineKind.REFUSED_LOCALLY
             ),
         ),
         True,

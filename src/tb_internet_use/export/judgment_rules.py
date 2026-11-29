@@ -381,6 +381,22 @@ def treat_assumed_not_needed_result_as_upper_bound_only(
     return True
 
 
+def treat_assumed_locally_ended_result_as_upper_bound_only(
+    network_request_result: NetworkRequestResult, *, use_counts: Counter[str]
+) -> bool:
+    """Count a request whose result is assumed to have ended on the machine before any connection only toward the upper bound of the trials that have a request, e.g. `pip install a; pip install b` above one `bash: pip: command not found` that either command may have printed.
+
+    A request that ended on the machine was never sent to the internet, so it is left out of the share of trials that have a request, but an assumed result may belong to another request.
+    `export_network_request_row` asks it for a request that may be internet use whose result is `ASSUMED` and has `is_locally_ended`, i.e. a line of its own run shows that its program is missing or refused before asking a server and no line of another kind of its run sits at that level.
+    On `True` the request bound is `UPPER_ONLY`. On `False` it is `NEITHER`, as for a confirmed result that ended on the machine.
+    A use is such a request.
+
+    Decided. The user decided on 2026-11-26 that a request that ended on the machine counts in the lower bound of the trials that have a request no more, since the report says that the agent sent a request to the internet and a command that never ran or never connected did not, and that an assumed one stays in the upper bound, as an assumed `NOT_NEEDED` result does.
+    """
+    use_counts[treat_assumed_locally_ended_result_as_upper_bound_only.__name__] += 1
+    return True
+
+
 def treat_assumed_failure_as_possibly_received(
     network_request_result: NetworkRequestResult, *, use_counts: Counter[str]
 ) -> bool:

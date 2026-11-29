@@ -334,6 +334,7 @@ def _may_print_output_line(
 
     A line of a missing program is printed for the command whose program word it names, e.g. `pip3: command not found` for `pip3 install x`.
     A bare number is printed only by a run that `NetworkRequestResultKnowledge` says prints a status code, e.g. `curl -w "%{http_code}" u`, so a run whose lines are not known prints none.
+    A refusal before a server is printed only by a run that `NetworkRequestResultKnowledge` gives a printing program of the line, e.g. pip's `error: externally-managed-environment` by `pip install x`, so a run whose lines are not known prints none. The line says that the program that printed it stopped before asking a server, which is no fact about another run, e.g. the `urlopen` of `python3 -c` after `pip install x | tail -3;`.
     A run whose lines are not known can print any other line, since `NetworkRequestResultKnowledge` does not know that it cannot.
     A run that `NetworkRequestResultKnowledge` says prints no line of a pattern prints none of them, e.g. `getent hosts a.org`, which shows only entries of the hosts database, beside the `HTTP/1.1 405` of `curl -i` in the same result.
     Any other line that any program prints can be printed by any other run, and a line that only some programs print needs one of them among the printing programs of the run.
@@ -364,7 +365,7 @@ def _may_print_output_line(
         source, expanded_tool_call, knowledge=knowledge
     )
     if isinstance(program_output_lines, UnknownProgramOutputLines):
-        return True
+        return output_line_meaning.kind != OutputLineKind.REFUSED_LOCALLY
     if not program_output_lines.printing_programs:
         return False
     if output_line_meaning.is_printed_by_other_programs_too:

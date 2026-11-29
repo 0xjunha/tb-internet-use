@@ -30,6 +30,7 @@ from tb_internet_use.export._export_network_request_row import (
 )
 from tb_internet_use.export.judgment_rules import (
     treat_assumed_failure_as_possibly_received,
+    treat_assumed_locally_ended_result_as_upper_bound_only,
     treat_assumed_not_needed_result_as_upper_bound_only,
     treat_discarded_content_as_connectivity_check,
     treat_dotted_host_name_without_public_host_row_as_unknown_internet_use,
@@ -100,6 +101,7 @@ from tb_internet_use.network_request_result.model import (
     OutputLineEvidence,
     OutputLineKind,
     ShownContentEvidence,
+    StoppingLineEvidence,
 )
 from tb_internet_use.tool_call.model import (
     ExecutionStatus,
@@ -144,6 +146,7 @@ LOCAL_HOST_OF_WEB_TOOL_RULE = (
     treat_local_or_single_label_host_name_of_web_tool_as_unknown_internet_use.__name__
 )
 ASSUMED_NOT_NEEDED_RULE = treat_assumed_not_needed_result_as_upper_bound_only.__name__
+LOCALLY_ENDED_RULE = treat_assumed_locally_ended_result_as_upper_bound_only.__name__
 ASSUMED_FAILURE_RULE = treat_assumed_failure_as_possibly_received.__name__
 DOTTED_HOST_RULE = treat_dotted_host_name_as_public.__name__
 UNLISTED_DOTTED_HOST_RULE = (
@@ -211,6 +214,30 @@ SHARED_ALREADY_PRESENT_LINE = OutputLineEvidence(
 )
 PROGRAM_MISSING_LINE = OutputLineEvidence(
     ToolCallKey("t1", "main", 1, 0), 0, None, OutputLineKind.PROGRAM_MISSING, False
+)
+# `bash: pip: command not found` that `pip install a; pip install b` may have printed for either command.
+SHARED_PROGRAM_MISSING_LINE = dataclasses.replace(
+    PROGRAM_MISSING_LINE, is_shared_with_other_requests=True
+)
+# `rg: command not found` for `pip install y` in `rg x && pip install y`.
+STOPPING_PROGRAM_MISSING_LINE = StoppingLineEvidence(
+    ToolCallKey("t1", "main", 1, 0), 0, None, OutputLineKind.PROGRAM_MISSING
+)
+# pip's `error: externally-managed-environment`.
+REFUSED_LOCALLY_LINE = dataclasses.replace(
+    PROGRAM_MISSING_LINE, kind=OutputLineKind.REFUSED_LOCALLY
+)
+SHARED_REFUSED_LOCALLY_LINE = dataclasses.replace(
+    REFUSED_LOCALLY_LINE, is_shared_with_other_requests=True
+)
+NAME_NOT_RESOLVED_LINE = dataclasses.replace(
+    PROGRAM_MISSING_LINE, kind=OutputLineKind.NAME_NOT_RESOLVED
+)
+NOT_FOUND_LINE = dataclasses.replace(
+    PROGRAM_MISSING_LINE, line_index=1, kind=OutputLineKind.NOT_FOUND
+)
+NOT_RUN_STATUS = ExecutionStatusEvidence(
+    ToolCallKey("t1", "main", 1, 0), ExecutionStatus.NOT_RUN, False
 )
 
 
@@ -294,6 +321,8 @@ def _result(
     level_certainty: NetworkRequestResultCertainty = CONFIRMED,
     evidence: tuple[NetworkRequestResultEvidence, ...] = (EXIT_CODE_0,),
     request_certainty_after_evidence: NetworkRequestCertainty | None = None,
+    *,
+    is_locally_ended: bool = False,
 ) -> NetworkRequestResult:
     """Make the result of a request, by default the success that it asked for, with its own certainty after the evidence."""
     if level is None:
@@ -314,6 +343,7 @@ def _result(
         level_certainty=level_certainty,
         evidence=evidence,
         assumption_reasons=assumption_reasons_for(level_certainty, evidence),
+        is_locally_ended=is_locally_ended,
     )
 
 
@@ -1621,7 +1651,9 @@ RESULT_CASES: list[
     ("received", RECEIVED, None, CONFIRMED, (EXIT_CODE_0,), NetworkRequestResultView.RECEIVED, LOWER_AND_UPPER, LOWER_AND_UPPER, None),
     ("refused by the server", REACHED, FAILED, CONFIRMED, (HttpStatusEvidence(ToolCallKey("t1", "main", 1, 0), 404),), NetworkRequestResultView.NOT_RECEIVED, LOWER_AND_UPPER, NEITHER, None),
     ("server not reached", EXECUTED, FAILED, CONFIRMED, (EXIT_CODE_0,), NetworkRequestResultView.NOT_RECEIVED, LOWER_AND_UPPER, NEITHER, None),
-    ("did not run", ATTEMPTED, FAILED, CONFIRMED, (PROGRAM_MISSING_LINE,), NetworkRequestResultView.NOT_RECEIVED, LOWER_AND_UPPER, NEITHER, None),
+    ("name not resolved", EXECUTED, FAILED, CONFIRMED, (NAME_NOT_RESOLVED_LINE,), NetworkRequestResultView.NOT_RECEIVED, LOWER_AND_UPPER, NEITHER, None),
+    ("call not run", ATTEMPTED, FAILED, CONFIRMED, (NOT_RUN_STATUS,), NetworkRequestResultView.NOT_RECEIVED, LOWER_AND_UPPER, NEITHER, None),
+    ("program of an earlier command missing", ATTEMPTED, FAILED, CONFIRMED, (STOPPING_PROGRAM_MISSING_LINE,), NetworkRequestResultView.NOT_RECEIVED, LOWER_AND_UPPER, NEITHER, None),
     ("server answered, content not visible", REACHED, NOT_VISIBLE, CONFIRMED, (EXIT_CODE_0,), NetworkRequestResultView.UNKNOWN, LOWER_AND_UPPER, UPPER_ONLY, None),
     ("ran, output not visible", EXECUTED, NOT_VISIBLE, CONFIRMED, (EXIT_CODE_0,), NetworkRequestResultView.UNKNOWN, LOWER_AND_UPPER, UPPER_ONLY, None),
     ("not known to have run", ATTEMPTED, NOT_VISIBLE, CONFIRMED, (), NetworkRequestResultView.UNKNOWN, LOWER_AND_UPPER, UPPER_ONLY, None),
@@ -1725,6 +1757,15 @@ BOUND_CASES: list[
         NEITHER,
         {},
     ),
+    # Requests that ended on the machine before any connection, as `is_locally_ended` of their results says.
+    ("confirmed missing program", _result(CURL_A_ORG, ATTEMPTED, FAILED, CONFIRMED, (PROGRAM_MISSING_LINE,), is_locally_ended=True), NEITHER, NEITHER, {DOTTED_HOST_RULE: 1}),
+    ("confirmed refusal before a server", _result(CURL_A_ORG, EXECUTED, FAILED, CONFIRMED, (REFUSED_LOCALLY_LINE,), is_locally_ended=True), NEITHER, NEITHER, {DOTTED_HOST_RULE: 1}),
+    ("assumed missing program", _result(CURL_A_ORG, ATTEMPTED, FAILED, ASSUMED, (SHARED_PROGRAM_MISSING_LINE,), is_locally_ended=True), UPPER_ONLY, UPPER_ONLY, {DOTTED_HOST_RULE: 1, LOCALLY_ENDED_RULE: 1, ASSUMED_FAILURE_RULE: 1}),
+    ("assumed refusal before a server", _result(CURL_A_ORG, EXECUTED, FAILED, ASSUMED, (SHARED_REFUSED_LOCALLY_LINE,), is_locally_ended=True), UPPER_ONLY, UPPER_ONLY, {DOTTED_HOST_RULE: 1, LOCALLY_ENDED_RULE: 1, ASSUMED_FAILURE_RULE: 1}),
+    ("internet use not known, confirmed missing program", _result(CURL_TEMPLATED_HOST, ATTEMPTED, FAILED, CONFIRMED, (PROGRAM_MISSING_LINE,), is_locally_ended=True), NEITHER, NEITHER, {TEMPLATED_HOST_RULE: 1}),
+    ("uncertain request, assumed missing program", _result(NPX_TSC, ATTEMPTED, FAILED, ASSUMED, (SHARED_PROGRAM_MISSING_LINE,), is_locally_ended=True), UPPER_ONLY, UPPER_ONLY, {DEFAULT_REGISTRY_RULE: 1, DOTTED_HOST_RULE: 1, LOCALLY_ENDED_RULE: 1, ASSUMED_FAILURE_RULE: 1}),
+    # A refusal beside a failure that asked a server, which `decide_network_request_results` does not take as ended on the machine, e.g. `pip install --break-system-packages x || pip install x`.
+    ("refusal beside a failure that asked a server", _result(CURL_A_ORG, EXECUTED, FAILED, CONFIRMED, (REFUSED_LOCALLY_LINE, NOT_FOUND_LINE)), LOWER_AND_UPPER, NEITHER, {DOTTED_HOST_RULE: 1}),
     (
         "uncertain request lifted to confirmed by its own output line",
         _result(
@@ -1785,6 +1826,7 @@ def test_request_lifted_to_confirmed_keeps_no_uncertainty_reason(
     ("rule_name", "network_request_result", "request_measure_bound", "received_measure_bound"),
     [
         (ASSUMED_NOT_NEEDED_RULE, _result(CURL_A_ORG, EXECUTED, NOT_NEEDED, ASSUMED), NEITHER, NEITHER),
+        (LOCALLY_ENDED_RULE, _result(CURL_A_ORG, ATTEMPTED, FAILED, ASSUMED, (SHARED_PROGRAM_MISSING_LINE,), is_locally_ended=True), NEITHER, NEITHER),
         (ASSUMED_FAILURE_RULE, _result(CURL_A_ORG, EXECUTED, FAILED, ASSUMED), LOWER_AND_UPPER, NEITHER),
     ],
 )  # fmt: skip
@@ -1916,6 +1958,7 @@ def test_evidence_is_one_short_text_per_piece_without_the_text_of_output_lines(
         OutputLineEvidence(ToolCallKey("t1", "main", 12, 0), 0, None, OutputLineKind.NAME_NOT_RESOLVED, False),
         OutputLineEvidence(ToolCallKey("t1", "main", 12, 0), 1, None, OutputLineKind.CONNECTION_FAILED, True),
         OutputLineEvidence(ToolCallKey("t1", "main", 12, 1), 4, 2, OutputLineKind.DOWNLOADED, True),
+        StoppingLineEvidence(ToolCallKey("t1", "main", 2, 0), 0, None, OutputLineKind.PROGRAM_MISSING),
         ExitCodeEvidence(ToolCallKey("t1", "main", 3, 0), 0, True),
         ExitCodeEvidence(ToolCallKey("t1", "main", 3, 0), 6, False),
         HttpStatusEvidence(ToolCallKey("t1", "main", 5, 0), 404),
@@ -1934,6 +1977,7 @@ def test_evidence_is_one_short_text_per_piece_without_the_text_of_output_lines(
         "line 0 of call 12.0, name_not_resolved",
         "line 1 of call 12.0, connection_failed, shared",
         "line 4 of call 12.1, line 2 of its output string, downloaded, shared",
+        "line 0 of call 2.0, program_missing, of an earlier command",
         "exit code 0 of call 3.0, shared",
         "exit code 6 of call 3.0",
         "http status 404 of call 5.0",

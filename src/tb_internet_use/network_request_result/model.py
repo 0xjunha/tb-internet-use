@@ -21,6 +21,7 @@ from tb_internet_use.tool_call.model import ExecutionStatus, ToolCallKey
 # Evidence in the trajectory for the result of a request.
 type NetworkRequestResultEvidence = (
     OutputLineEvidence
+    | StoppingLineEvidence
     | HttpStatusEvidence
     | ExitCodeEvidence
     | ExecutionStatusEvidence
@@ -55,9 +56,12 @@ class NetworkRequestResult:
     evidence: tuple[NetworkRequestResultEvidence, ...]
     # Every reason that `level_certainty` is `ASSUMED`, each once, empty when it is `CONFIRMED`. They are the reasons of the evidence that shows `level` and `stop_reason`, and a judgment rule that picked them, e.g. a `SharedOutputLineAssumptionReason` for `Fetched 10 kB in 1s` that `apt-get install -y a b` printed once for two requests.
     assumption_reasons: tuple[NetworkRequestResultAssumptionReason, ...]
+    # The request ended on the machine before any connection, since a line of its own run at `level` shows that its program is missing or refused before asking a server, e.g. `bash: pip: command not found` or pip's `error: externally-managed-environment` under `pip install x`, and no line of another kind of its run sits at that level.
+    # It is False for a command that an earlier command stopped in `a && b`, whose line is a `StoppingLineEvidence`, and for a call that did not run.
+    is_locally_ended: bool
 
     def __post_init__(self) -> None:
-        """Refuse a level and stop reason that a request cannot have, a claim that rests on no evidence, a request certainty that the evidence cannot give, and reasons that do not fit the certainty or the evidence.
+        """Refuse a level and stop reason that a request cannot have, a claim that rests on no evidence, a request certainty that the evidence cannot give, reasons that do not fit the certainty or the evidence, and a request that ended on the machine without a failure and a line that shows it.
 
         A failure is recorded only when the trajectory shows a trace of it, and a request is lifted to confirmed only by an output line of this request alone, e.g. `npm ERR! code E404` under `npx tsc`.
         A request of the last known content of a file is never lifted, since it counts in the upper bounds only.
@@ -118,6 +122,17 @@ class NetworkRequestResult:
                 raise ValueError(
                     f"{assumption_reason} names no output line of the evidence that other requests own too"
                 )
+        if self.is_locally_ended and not (
+            self.stop_reason == NetworkRequestResultStopReason.FAILED
+            and any(
+                isinstance(piece, OutputLineEvidence)
+                and piece.kind in LOCALLY_ENDED_OUTPUT_LINE_KINDS
+                for piece in self.evidence
+            )
+        ):
+            raise ValueError(
+                "a request that ended on the machine without a failure and a line that shows it"
+            )
 
 
 def _has_shared_output_line_evidence(
@@ -239,8 +254,24 @@ class OutputLineEvidence:
     # None when the output line holds no such object.
     line_index_in_json_string: int | None
     kind: OutputLineKind
-    # Other requests reach the same place and can print the line too. False for a line of another command that stopped this request, e.g. `rg: command not found` before `&& pip install y`.
+    # Other requests reach the same place and can print the line too.
     is_shared_with_other_requests: bool
+
+
+@dataclass(frozen=True, slots=True)
+class StoppingLineEvidence:
+    """Evidence in a line of a call's `tool_output_text` that a command a printed, which shows that the command b of the request did not run, since b runs only after a succeeds, e.g. `rg: command not found` for `pip install y` in `rg x && pip install y`.
+
+    It is apart from `OutputLineEvidence`, since the line is no line of the request's own run. A missing program of a shows nothing about the program of b, while `pip: command not found` under `pip install y` shows that the request ended on the machine. The line is about b alone, so no other request shares it.
+    """
+
+    # The call whose result shows the line.
+    showing_tool_call_key: ToolCallKey
+    # The 0-based index of the line in the text split at "\n".
+    line_index: int
+    # The 0-based index of the line in the `output` string of the JSON object that the output line holds, or None when it holds no such object.
+    line_index_in_json_string: int | None
+    kind: OutputLineKind
 
 
 @dataclass(frozen=True, slots=True)
@@ -381,6 +412,12 @@ class OutputLineKind(StrEnum):
     PROGRAM_RAN = "program_ran"
     # A line of only a 3-digit number, which is a status code only if e.g. `curl -w "%{http_code}"` printed it.
     BARE_STATUS_CODE = "bare_status_code"
+
+
+# The kinds of line that show that a run ended on the machine before any connection, which is a fact about the whole command, e.g. `bash: pip: command not found` or pip's `error: externally-managed-environment` under `pip install a b`.
+LOCALLY_ENDED_OUTPUT_LINE_KINDS = frozenset(
+    {OutputLineKind.PROGRAM_MISSING, OutputLineKind.REFUSED_LOCALLY}
+)
 
 
 class PrintingProgram(StrEnum):
