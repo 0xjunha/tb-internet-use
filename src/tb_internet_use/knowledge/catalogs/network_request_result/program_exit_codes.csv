@@ -13,7 +13,7 @@ apt-get,update,-q,0,changes_nothing,"apt-get(8) OPTIONS -q, --quiet (Quiet; prod
 bun,add,,0,nothing,Bun source commit dac8e3b src/install/PackageManager/updatePackageJSONAndInstall.rs,agents,
 bun,x,,0,nothing,"Bun docs bunx (bun.com/docs/pm/bunx), Bun v1.4.5; Bun source commit dac8e3b bunx_command.rs and run_command.rs (read 2026-11-23)",agents,
 bunx,,,0,nothing,"Bun docs bun.com/docs/pm/bunx; Bun source src/runtime/cli/bunx_command.rs (oven-sh/bun main f9c5726), steps 1 and 2 that call Run::run_binary on a bin found in node_modules/.bin, $PATH or the project before any install (read 2026-11-23)",agents,
-conda,install,,0,nothing,"not checked, from the old table",agents,
+conda,install,,0,nothing,"conda install, the list of explicit package files and the options --offline and -C, --use-index-cache, conda documentation stable (docs.conda.io/projects/conda/en/stable/commands/install.html), the page shows no version (read 2026-12-01)",agents,
 curl,,,0,server_answered,"curl(1) man page, section EXIT CODES 0 and option --fail-early, curl.se/docs/manpage.html, describes curl 8.23.1 (read 2026-11-23)",agents,
 curl,,,1,nothing,"curl(1) EXIT CODES 1 (Unsupported protocol. This build of curl has no support for this protocol), curl.se/docs/manpage.html, curl 8.23.1",agents,curl ends with it before it sends the request
 curl,,,2,nothing,"curl(1) EXIT CODES 2 (Failed to initialize), curl.se/docs/manpage.html, curl 8.23.1",agents,curl ends with it before it sends the request
