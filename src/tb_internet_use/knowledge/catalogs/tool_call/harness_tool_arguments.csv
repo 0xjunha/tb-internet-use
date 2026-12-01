@@ -15,8 +15,8 @@ claude-code,Monitor,command,command_str,,"tool calls in the trajectories (termin
 claude-code,Read,file_path,path,,tool calls in the trajectories (terminal-bench 2026-10-08),yes,
 claude-code,Read,limit,limit,,tool calls in the trajectories (terminal-bench 2026-10-08),yes,
 claude-code,Read,offset,offset,,tool calls in the trajectories (terminal-bench 2026-10-08),yes,
-claude-code,SendMessage,recipient,handles,subagent,all 103 tool calls in the trajectories (terminal-bench 2026-10-08),,the same value as the to argument
-claude-code,SendMessage,to,handles,subagent,8 sampled tool calls in the trajectories (terminal-bench 2026-10-08),,
+claude-code,SendMessage,recipient,handles,subagent,all 103 tool calls in the trajectories (terminal-bench 2026-10-08),agents,the same value as the to argument
+claude-code,SendMessage,to,handles,subagent,8 sampled tool calls in the trajectories (terminal-bench 2026-10-08),agents,
 claude-code,TaskOutput,task_id,handles,,tool calls in the trajectories (terminal-bench 2026-10-08),yes,
 claude-code,TaskStop,task_id,handles,,tool calls in the trajectories (terminal-bench 2026-10-08),yes,
 claude-code,WebFetch,url,urls,,tool calls in the trajectories (terminal-bench 2026-10-08),yes,
