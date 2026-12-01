@@ -5,13 +5,14 @@ Scripts that pick a small set of trials from a pipeline run, write what a reader
 | Script | What it does | Writes under `<out_dir>` |
 |---|---|---|
 | `pick_trials.py` | Recomputes the tasks to read from the rows of a run and fails when they differ from the task tables in `reading_groups.py`, then draws the trials of each reading group with a fixed seed | `picked_trials.csv`, `qualifying_trial_counts.csv` |
+| `pick_second_round_trials.py` | Checks the counts of the task tables of the second round in `reading_groups.py` on the rows of a run, then draws the trials of those tasks with a fixed seed, leaving out every trial of the first round's `picked_trials.csv` | `picked_trials.csv`, `qualifying_trial_counts.csv` |
 | `write_reading_materials.py` | Writes per picked trial its request rows and a text dump of its trajectory, with only the first 1,500 and last 1,000 characters of a long observation and the base64 data of images and documents left out, beside a link to the raw trajectory. `--without-requests-csv` writes no request rows and reads nothing of the run, `--whole-observations` keeps every observation whole, `--copy-trajectories` writes a copy of the trajectory without the same base64 data instead of the link | `trials/<trial_id>/requests.csv`, `trials/<trial_id>/trajectory_dump.txt`, `trials/<trial_id>/trajectory.json` |
 | `reading_prompt.py` | Joins the prompt parts of each reading group, fills them with the trial's values and gives the JSON Schema of its report. A trial of `requested_and_solved` gets two readings | `readings.json`, `trials/<trial_id>/work_<reader_index>/prompt.txt` |
 | `write_reading_workflow.py` | Writes the workflow script that runs one reader per reading, with the schemas and prompt paths embedded, since the tool that runs it reads no files. `--readings`, `--workflow` and `--model` run other readings of the same form, e.g. on `fable`, and `--agent-type` sets the `agentType` of every `agent()` call, e.g. a built-in type that is not given the project's instruction files | `reading_workflow.js` |
 | `write_reports.py` | Saves each report of the list that the workflow returns, or of the journals of its runs, and prints the labels of readings that returned none. `--readings` and `--reports-dir` save the reports of other readings | `reports/<trial_id>_<reader_index>.json`, or `<trial_id>_<question_key>.json` for a reading of one question |
 | `list_missing_readings.py` | Prints as a JSON list the labels of the readings without a report, optionally of one task, to resume a stopped run, and the count per task and reading group | nothing |
 | `check_reports.py` | Flags what a schema cannot enforce in `reports/<trial_id>_<reader_index>.json`, e.g. a step id that is not in the trajectory, derives facts from the step ids of each request group, and writes the labels that `report_labels.py` derives from the facts a reader recorded, since readers pick no label | `report_flags.csv`, `derived_report_facts.csv`, `group_labels.csv`, `step_labels.csv`, `effects.csv`, `trial_use_summaries.csv` (with how the first request started and what reached the graded answer), `other_answers.csv` |
-| `count_report_values.py` | Counts the recorded values and derived labels over all reports, per reading group, task, harness and pair, giving a trial read twice by reader 0, by both readers and by either reader | `trial_use_summary_counts.csv`, `first_request_start_counts.csv`, `effect_counts.csv`, `failed_request_counts.csv`, `without_entry_counts.csv`, `online_rule_counts.csv`, `disputed_row_counts.csv`, `content_kind_counts.csv`, `unconfirmed_command_entries.csv` |
+| `count_report_values.py` | Counts the recorded values and derived labels over all reports, per reading group, task, harness and pair, giving a trial read twice by reader 0, by both readers and by either reader. Given several reading folders and `--counts-dir`, it counts their trials together into that folder and fails on a trial picked in two of them | `trial_use_summary_counts.csv`, `first_request_start_counts.csv`, `effect_counts.csv`, `failed_request_counts.csv`, `without_entry_counts.csv`, `online_rule_counts.csv`, `disputed_row_counts.csv`, `content_kind_counts.csv`, `unconfirmed_command_entries.csv` |
 | `write_task_materials.py` | Writes per task one Markdown file that a summary writer can read alone: the picked trials, derived labels and where readers differ, check flags, the hosts of the requests of all trials of the task from the pipeline rows, and the reports in compact form, marked as data | `task_materials/<task>.md` |
 | `reader_agreement.py` | Compares the two readers of a trial on each request step, by its full and by a merged label (received, not received, access test only), since they may group steps differently, on the trial as a whole, and on their failed requests matched by shared steps | `reader_agreement.csv`, `step_comparisons.csv`, `step_label_confusion.csv`, `trial_comparisons.csv`, `entry_matches.csv`, `unmatched_entries.csv` |
 
@@ -43,6 +44,21 @@ uv run python -I analysis/check_reports.py $raw $out
 uv run python -I analysis/reader_agreement.py $out
 uv run python -I analysis/count_report_values.py $out
 nice -n 10 uv run python -I analysis/write_task_materials.py $run $out
+```
+
+The second round of 2026-11-29 reads more tasks with the same groups, prompts and schemas from run 17 into a folder of its own. Only the first step differs, and every later step takes the same arguments with `run` and `out` changed.
+
+```sh
+run=out/pipeline_all_4_1_17
+out=out/trajectory_analysis_second_round
+
+nice -n 10 uv run python -I analysis/pick_second_round_trials.py $run $out \
+  --first-round-picked-trials out/trajectory_analysis/picked_trials.csv --seed 0
+nice -n 10 uv run python -I analysis/write_reading_materials.py $run $raw $out
+# The later steps as above, from reading_prompt.py on.
+# Counts over both rounds, in a folder of their own:
+uv run python -I analysis/count_report_values.py out/trajectory_analysis \
+  out/trajectory_analysis_second_round --counts-dir out/trajectory_analysis_both_rounds
 ```
 
 `--task-dirs` lists the folders that hold a folder per task, searched in order, since some tasks of 4.1 have moved from `tasks/` to `legacy/` of the benchmark repo.

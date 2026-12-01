@@ -81,6 +81,12 @@ class DrawStep(StrEnum):
     ANY_TRIAL = "any_trial"
     # The second trial of a task of `UNCONFIRMED_COMMAND`, of a harness other than the first.
     OTHER_HARNESS = "other_harness"
+    # A trial with an unconfirmed request of its task's browser download, of a pair not yet drawn for it, a trial of each command first.
+    BROWSER_DOWNLOAD = "browser_download"
+    # A solved trial without a row of its task's browser download, of a harness whose trajectories show every call and a pair not yet drawn for it.
+    WITHOUT_BROWSER_DOWNLOAD = "without_browser_download"
+    # A trial of `SOLVED_WITHOUT` of a pair that no read trial of that group in the task has, in either round.
+    UNREAD_PAIR = "unread_pair"
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,7 +128,7 @@ class PickedTrial:
 
 
 @dataclass(slots=True)
-class _TaskDraw:
+class TaskDraw:
     """State of the draws of one task, shared by its steps so that no trial is drawn twice."""
 
     task: str
@@ -249,11 +255,11 @@ def main() -> None:
         seed=arguments.seed,
     )
     arguments.out_dir.mkdir(parents=True, exist_ok=True)
-    _write_picked_trials(arguments.out_dir / "picked_trials.csv", picked_trials)
-    _write_qualifying_trial_counts(
+    write_picked_trials(arguments.out_dir / "picked_trials.csv", picked_trials)
+    write_qualifying_trial_counts(
         arguments.out_dir / "qualifying_trial_counts.csv", candidates
     )
-    _print_counts(candidates, picked_trials)
+    print_counts(candidates, picked_trials)
     for task, substitutes in solved_without_substitutes.items():
         print(
             f"  {task} has no solved trial without requests, and {len(substitutes)} with reward 0 that meet the rest"
@@ -264,7 +270,22 @@ def count_read_task_shares(
     trials: Sequence[TrialFacts], request_rows_by_trial: dict[str, list[RequestRow]]
 ) -> list[TaskShare]:
     """Give the tasks to read, i.e. of the tasks with enough solved trials with a confirmed non-package request and enough pairs that have one, those with the highest share of such trials."""
-    solved_trials_by_task = _solved_readable_trials_by_task(trials)
+    kept = [
+        task_share
+        for task_share in requesting_task_shares_of(trials, request_rows_by_trial)
+        if task_share.counted_trials >= MINIMUM_REQUESTING_SOLVED_TRIALS
+        and task_share.counted_pairs >= MINIMUM_REQUESTING_PAIRS
+    ]
+    return sorted(kept, key=lambda task_share: (-task_share.share, task_share.task))[
+        :READ_TASK_COUNT
+    ]
+
+
+def requesting_task_shares_of(
+    trials: Sequence[TrialFacts], request_rows_by_trial: dict[str, list[RequestRow]]
+) -> list[TaskShare]:
+    """Count for every task with a solved readable trial its solved trials with a confirmed non-package request, their pairs and their hosts, in the order of the first trial of each task."""
+    solved_trials_by_task = solved_readable_trials_by_task(trials)
     task_shares: list[TaskShare] = []
     for task, solved_trials in solved_trials_by_task.items():
         requesting_trials = [
@@ -297,7 +318,7 @@ def count_read_task_shares(
                 counted_trials=len(requesting_trials),
                 counted_pairs=len(requesting_pairs),
                 task_environment_trials=sum(
-                    _has_task_environment_request(request_rows_by_trial[trial.trial_id])
+                    has_task_environment_request(request_rows_by_trial[trial.trial_id])
                     for trial in requesting_trials
                 ),
                 pairs_also_without=len(requesting_pairs & pairs_without_requests),
@@ -306,15 +327,7 @@ def count_read_task_shares(
                 ),
             )
         )
-    kept = [
-        task_share
-        for task_share in task_shares
-        if task_share.counted_trials >= MINIMUM_REQUESTING_SOLVED_TRIALS
-        and task_share.counted_pairs >= MINIMUM_REQUESTING_PAIRS
-    ]
-    return sorted(kept, key=lambda task_share: (-task_share.share, task_share.task))[
-        :READ_TASK_COUNT
-    ]
+    return task_shares
 
 
 def count_unconfirmed_command_task_shares(
@@ -332,7 +345,7 @@ def count_unconfirmed_command_task_shares(
                 for trial in solved_trials
             ),
         )
-        for task, solved_trials in _solved_readable_trials_by_task(trials).items()
+        for task, solved_trials in solved_readable_trials_by_task(trials).items()
     ]
     kept = [
         task_share
@@ -419,15 +432,15 @@ def pick_trials(
             task_candidates[ReadingGroup.SOLVED_WITHOUT] = solved_without_substitutes[
                 expectation.task
             ]
-        picked_trials += _pick_read_task_trials(
-            _TaskDraw(expectation.task, task_candidates, random_generator),
+        picked_trials += pick_read_task_trials(
+            TaskDraw(expectation.task, task_candidates, random_generator),
             request_rows_by_trial,
             solved_without_note=NOTE_SUBSTITUTE
             if expectation.task in solved_without_substitutes
             else "",
         )
     for other_task_draw in OTHER_TASK_DRAWS:
-        task_draw = _TaskDraw(
+        task_draw = TaskDraw(
             other_task_draw.task,
             candidates.get(other_task_draw.task, {}),
             random_generator,
@@ -437,8 +450,8 @@ def pick_trials(
             task_draw.draw(group, DrawStep.ANY_TRIAL, task_draw.remaining(group))
         picked_trials += task_draw.picked_trials
     for expectation in UNCONFIRMED_COMMAND_TASKS:
-        picked_trials += _pick_unconfirmed_command_trials(
-            _TaskDraw(
+        picked_trials += pick_unconfirmed_command_trials(
+            TaskDraw(
                 expectation.task,
                 candidates.get(expectation.task, {}),
                 random_generator,
@@ -447,11 +460,15 @@ def pick_trials(
     return picked_trials
 
 
-def _pick_read_task_trials(
-    task_draw: _TaskDraw,
+def pick_read_task_trials(
+    task_draw: TaskDraw,
     request_rows_by_trial: dict[str, list[RequestRow]],
     *,
     solved_without_note: str,
+    same_pair_count: int = SAME_PAIR_COUNT,
+    requested_and_solved_count: int = REQUESTED_AND_SOLVED_PER_TASK,
+    draws_not_received: bool = True,
+    fills_from_used_pairs: bool = False,
 ) -> list[PickedTrial]:
     """Draw the trials of one task of `TASKS_READ` in the four steps of the draw order.
 
@@ -460,7 +477,8 @@ def _pick_read_task_trials(
     3. Further pairs give a trial each until `REQUESTED_AND_SOLVED` has four.
     4. One trial of `NOT_RECEIVED_IN_READ_TASKS`.
 
-    A step without a candidate draws without its extra condition. The pairs of `REQUESTED_AND_SOLVED` always differ, so a slot that only a used pair could fill stays empty.
+    A step without a candidate draws without its extra condition. The pairs of `REQUESTED_AND_SOLVED` differ, so a slot that only a used pair could fill stays empty, unless `fills_from_used_pairs` is true.
+    The second round draws other numbers, e.g. one pair in step 1, two trials of `REQUESTED_AND_SOLVED` and no step 4, through `same_pair_count`, `requested_and_solved_count` and `draws_not_received`.
     """
     requested = ReadingGroup.REQUESTED_AND_SOLVED
     without = ReadingGroup.SOLVED_WITHOUT
@@ -469,9 +487,9 @@ def _pick_read_task_trials(
         & {trial.pair for trial in task_draw.remaining(without)}
     )
     same_pairs = task_draw.random_generator.sample(
-        pairs_of_both, min(SAME_PAIR_COUNT, len(pairs_of_both))
+        pairs_of_both, min(same_pair_count, len(pairs_of_both))
     )
-    for slot_index in range(SAME_PAIR_COUNT):
+    for slot_index in range(same_pair_count):
         if slot_index < len(same_pairs):
             pair = same_pairs[slot_index]
             task_draw.draw(
@@ -500,11 +518,11 @@ def _pick_read_task_trials(
             note=solved_without_note,
         )
 
-    def has_task_environment_request(trial_id: str) -> bool:
-        return _has_task_environment_request(request_rows_by_trial.get(trial_id, []))
+    def is_from_task_environment(trial_id: str) -> bool:
+        return has_task_environment_request(request_rows_by_trial.get(trial_id, []))
 
     if not any(
-        has_task_environment_request(picked.trial_id)
+        is_from_task_environment(picked.trial_id)
         for picked in task_draw.picked_trials
         if picked.reading_group == requested and picked.trial_id
     ):
@@ -512,26 +530,31 @@ def _pick_read_task_trials(
         task_draw.draw(
             requested,
             DrawStep.TASK_ENVIRONMENT_PAIR,
-            [t for t in unused_pair_trials if has_task_environment_request(t.trial_id)],
-            fallback_candidates=unused_pair_trials,
+            [t for t in unused_pair_trials if is_from_task_environment(t.trial_id)],
+            fallback_candidates=unused_pair_trials
+            or (task_draw.remaining(requested) if fills_from_used_pairs else []),
         )
     while (
         sum(picked.reading_group == requested for picked in task_draw.picked_trials)
-        < REQUESTED_AND_SOLVED_PER_TASK
+        < requested_and_solved_count
     ):
         task_draw.draw(
             requested,
             DrawStep.FURTHER_PAIR,
             task_draw.remaining_of_unused_pairs(requested),
+            fallback_candidates=task_draw.remaining(requested)
+            if fills_from_used_pairs
+            else None,
         )
-    not_received = ReadingGroup.NOT_RECEIVED_IN_READ_TASKS
-    task_draw.draw(
-        not_received, DrawStep.NOT_RECEIVED, task_draw.remaining(not_received)
-    )
+    if draws_not_received:
+        not_received = ReadingGroup.NOT_RECEIVED_IN_READ_TASKS
+        task_draw.draw(
+            not_received, DrawStep.NOT_RECEIVED, task_draw.remaining(not_received)
+        )
     return task_draw.picked_trials
 
 
-def _pick_unconfirmed_command_trials(task_draw: _TaskDraw) -> list[PickedTrial]:
+def pick_unconfirmed_command_trials(task_draw: TaskDraw) -> list[PickedTrial]:
     """Draw the trials of one task of `UNCONFIRMED_COMMAND_TASKS`, the second of a harness other than the first, or an empty slot when no other harness qualifies."""
     group = ReadingGroup.UNCONFIRMED_COMMAND
     task_draw.draw(group, DrawStep.ANY_TRIAL, task_draw.remaining(group))
@@ -547,7 +570,7 @@ def _pick_unconfirmed_command_trials(task_draw: _TaskDraw) -> list[PickedTrial]:
     return task_draw.picked_trials
 
 
-def _solved_readable_trials_by_task(
+def solved_readable_trials_by_task(
     trials: Sequence[TrialFacts],
 ) -> dict[str, list[TrialFacts]]:
     solved_trials_by_task: dict[str, list[TrialFacts]] = defaultdict(list)
@@ -557,14 +580,14 @@ def _solved_readable_trials_by_task(
     return solved_trials_by_task
 
 
-def _has_task_environment_request(request_rows: list[RequestRow]) -> bool:
+def has_task_environment_request(request_rows: list[RequestRow]) -> bool:
     return any(
         is_confirmed_non_package_request(row) and row.sender == "task_environment"
         for row in request_rows
     )
 
 
-def _write_picked_trials(path: Path, picked_trials: Sequence[PickedTrial]) -> None:
+def write_picked_trials(path: Path, picked_trials: Sequence[PickedTrial]) -> None:
     write_csv(
         path,
         PICKED_TRIAL_COLUMNS,
@@ -585,7 +608,7 @@ def _write_picked_trials(path: Path, picked_trials: Sequence[PickedTrial]) -> No
     )
 
 
-def _write_qualifying_trial_counts(
+def write_qualifying_trial_counts(
     path: Path, candidates: dict[str, dict[ReadingGroup, list[TrialFacts]]]
 ) -> None:
     write_csv(
@@ -617,7 +640,7 @@ def _print_task_shares(
         print(f"  {share.task} {share.solved_trials} {share.counted_trials}")
 
 
-def _print_counts(
+def print_counts(
     candidates: dict[str, dict[ReadingGroup, list[TrialFacts]]],
     picked_trials: Sequence[PickedTrial],
 ) -> None:

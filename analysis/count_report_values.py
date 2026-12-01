@@ -2,7 +2,7 @@
 
 A trial read twice can count for one reader and not the other, so a count of trials gives three numbers, by reader 0, by both readers and by either reader, from which a range can be reported. A trial read once gives the same number in all three. A count of items, e.g. failed requests, gives the items of reader 0 and those of all readings.
 
-Run it after `check_reports.py` as `uv run python -I analysis/count_report_values.py <out_dir>`.
+Run it after `check_reports.py` as `uv run python -I analysis/count_report_values.py <out_dir>`. Several reading folders, e.g. of two rounds of readings with the same prompts, are counted together as `uv run python -I analysis/count_report_values.py <out_dir> <out_dir> ... --counts-dir <dir>`, which writes the counts to a folder of their own so that the counts of each folder stay as they are.
 """
 
 import argparse
@@ -52,28 +52,55 @@ type ValuesOf = Callable[[dict[str, Any]], Iterable[str] | None]
 def main() -> None:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     parser.add_argument(
-        "out_dir",
+        "out_dirs",
         type=Path,
-        help="the folder with picked_trials.csv, readings.json and reports/",
+        nargs="+",
+        help="the folders with picked_trials.csv, readings.json and reports/",
+    )
+    parser.add_argument(
+        "--counts-dir",
+        type=Path,
+        help="the folder to write the counts to, by default the one reading folder given",
     )
     arguments = parser.parse_args()
+    counts_dir = arguments.counts_dir
+    if counts_dir is None:
+        if len(arguments.out_dirs) != 1:
+            parser.error("several reading folders need --counts-dir")
+        counts_dir = arguments.out_dirs[0]
+    counts_dir.mkdir(parents=True, exist_ok=True)
 
-    trials = read_trial_reports(arguments.out_dir)
+    trials = trial_reports_of_folders(arguments.out_dirs)
     for file_name, rows in count_tables_of(trials).items():
-        write_csv(arguments.out_dir / file_name, COUNT_COLUMNS, rows)
+        write_csv(counts_dir / file_name, COUNT_COLUMNS, rows)
         print(f"== {file_name}")
         for row in rows:
             if row[2] == "all":
                 print("  " + " ".join(str(cell) for cell in (row[0], row[1], *row[4:])))
     unconfirmed_rows = unconfirmed_command_entries_of(trials)
     write_csv(
-        arguments.out_dir / "unconfirmed_command_entries.csv",
+        counts_dir / "unconfirmed_command_entries.csv",
         UNCONFIRMED_COMMAND_ENTRY_COLUMNS,
         unconfirmed_rows,
     )
     print(f"== unconfirmed_command_entries.csv, {len(unconfirmed_rows)} entries")
     for row in unconfirmed_rows:
         print("  " + " ".join(str(cell) for cell in row))
+
+
+def trial_reports_of_folders(out_dirs: Sequence[Path]) -> list[TrialReports]:
+    """Read the picked trials with their reports of each reading folder in turn, and fail on a trial picked in two folders, since it would count twice."""
+    trials: list[TrialReports] = []
+    folder_of_trial: dict[str, Path] = {}
+    for out_dir in out_dirs:
+        for trial in read_trial_reports(out_dir):
+            if trial.trial_id in folder_of_trial:
+                raise ValueError(
+                    f"trial {trial.trial_id} is in {folder_of_trial[trial.trial_id]} and {out_dir}"
+                )
+            folder_of_trial[trial.trial_id] = out_dir
+            trials.append(trial)
+    return trials
 
 
 def count_tables_of(trials: Sequence[TrialReports]) -> dict[str, list[tuple[Any, ...]]]:

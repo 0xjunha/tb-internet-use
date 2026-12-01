@@ -1,5 +1,10 @@
 """Test the counts of `analysis/count_report_values.py` on made-up trials with one or two reports."""
 
+import csv
+import json
+import sys
+
+import pytest
 from analysis_modules import analysis_module
 from made_up_reports import (
     made_up_effect,
@@ -47,6 +52,21 @@ TRIALS = [
         "not_received_in_read_tasks",
     ),
 ]
+
+
+def write_reading_folder(out_dir, trial_reports):
+    """Write a reading folder of `picked_trials.csv`, `readings.json` and one report per reading, from (trial id, reports) pairs."""
+    (out_dir / "reports").mkdir(parents=True)
+    rows = ["trial_id,task,harness,model,reward,reading_group"]
+    readings = []
+    for trial_id, reports in trial_reports:
+        rows.append(f"{trial_id},a,codex,m,1.0,requested_and_solved")
+        for reader_index, report in enumerate(reports):
+            readings.append({"trial_id": trial_id, "reader_index": reader_index})
+            path = out_dir / "reports" / f"{trial_id}_{reader_index}.json"
+            path.write_text(json.dumps(report))
+    (out_dir / "picked_trials.csv").write_text("\n".join(rows) + "\n")
+    (out_dir / "readings.json").write_text(json.dumps(readings))
 
 
 def rows_by_value(rows, breakdown="all", breakdown_value="all"):
@@ -134,3 +154,47 @@ def test_effects_and_content_kinds_count_only_groups_with_a_received_step():
         "none_shown yes": (1, 1, 1, "")
     }
     assert set(rows_by_value(tables["content_kind_counts.csv"])) == {"data"}
+
+
+def test_several_reading_folders_are_counted_together_into_the_counts_dir_only(
+    tmp_path, monkeypatch
+):
+    first_dir, second_dir, counts_dir = (
+        tmp_path / name for name in ("first", "second", "counts")
+    )
+    write_reading_folder(
+        first_dir, [("t1", [report_of([ENTERED]), report_of([NO_EFFECT])])]
+    )
+    write_reading_folder(second_dir, [("t2", [report_of([ENTERED])])])
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "count_report_values.py",
+            str(first_dir),
+            str(second_dir),
+            "--counts-dir",
+            str(counts_dir),
+        ],
+    )
+
+    count_report_values.main()
+
+    with (counts_dir / "trial_use_summary_counts.csv").open(newline="") as csv_file:
+        rows = [tuple(row.values()) for row in csv.DictReader(csv_file)]
+    assert rows_by_value(rows) == {
+        "graded_answer_made_or_changed": ("2", "1", "2", ""),
+        "no_effect_on_graded_answer_shown": ("0", "0", "1", ""),
+    }
+    assert not (first_dir / "trial_use_summary_counts.csv").exists()
+    assert not (second_dir / "trial_use_summary_counts.csv").exists()
+
+
+def test_a_trial_picked_in_two_reading_folders_stops_the_count(tmp_path):
+    for name in ("first", "second"):
+        write_reading_folder(tmp_path / name, [("t1", [report_of([ENTERED])])])
+
+    with pytest.raises(ValueError, match="t1"):
+        count_report_values.trial_reports_of_folders(
+            [tmp_path / "first", tmp_path / "second"]
+        )

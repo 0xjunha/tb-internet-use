@@ -161,6 +161,19 @@ def test_a_prompt_names_the_trial_its_files_and_its_work_folder():
     )
 
 
+def test_a_task_whose_requests_name_no_host_lists_no_host_in_the_without_part():
+    values = dataclasses.replace(
+        made_up_values(), fetched_hosts=(), requesting_trial_count=2
+    )
+
+    prompt = reading_prompt.reading_prompt_of(ReadingGroup.SOLVED_WITHOUT, values)
+
+    assert (
+        "fetched content without a named host, e.g. by a web search of the model provider, in each of the 2 solved trials with a confirmed non-package request, so no host is listed here. Give one entry"
+        in prompt
+    )
+
+
 def test_the_commands_part_lists_each_command_with_the_steps_of_its_rows():
     prompt = reading_prompt.reading_prompt_of(
         ReadingGroup.UNCONFIRMED_COMMAND, made_up_values()

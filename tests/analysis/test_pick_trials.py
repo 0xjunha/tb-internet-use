@@ -1,5 +1,6 @@
 """Test the task rules and the draw order of `analysis/pick_trials.py`, and the group conditions of `analysis/reading_groups.py`, on made-up trials and request rows."""
 
+import random
 from collections import Counter
 
 from analysis_modules import analysis_module
@@ -349,3 +350,60 @@ def test_the_second_unconfirmed_command_trial_is_of_another_harness_or_an_empty_
             DrawStep.OTHER_HARNESS,
         ]
         assert len({p.harness for p in picked if p.trial_id}) == expected_slots
+
+
+def test_requesting_task_shares_count_every_task_that_the_read_task_rule_drops():
+    trials, rows = requesting_trials("four_pairs", 10, 4, "f")
+
+    assert pick_trials.count_read_task_shares(trials, rows) == []
+    assert [
+        (share.task, share.solved_trials, share.counted_trials, share.counted_pairs)
+        for share in pick_trials.requesting_task_shares_of(trials, rows)
+    ] == [("four_pairs", 10, 10, 4)]
+
+
+def draw_with_options(trials, rows, **options):
+    candidates = pick_trials.candidates_by_task_and_group(trials, rows)
+    task_draw = pick_trials.TaskDraw(READ_TASK, candidates[READ_TASK], random.Random(0))
+    return pick_trials.pick_read_task_trials(
+        task_draw, rows, solved_without_note="", **options
+    )
+
+
+def test_a_draw_that_fills_from_used_pairs_has_no_empty_slot_when_two_pairs_remain():
+    trials, rows = read_task_trials()
+    trials = [trial for trial in trials if trial.model in ("p1", "p2")]
+
+    strict = draw_with_options(trials, rows, draws_not_received=False)
+    filled = draw_with_options(
+        trials, rows, draws_not_received=False, fills_from_used_pairs=True
+    )
+
+    requested = ReadingGroup.REQUESTED_AND_SOLVED
+    assert [p.trial_id for p in strict if p.reading_group == requested].count("") == 2
+    filled_requested = [p for p in filled if p.reading_group == requested]
+    assert all(p.trial_id for p in filled_requested)
+    assert len(filled_requested) == 4
+    assert {p.model for p in filled_requested} == {"p1", "p2"}
+    # The task environment step and the further step take a used pair only without the extra condition of their step.
+    assert [p.note for p in filled_requested[2:]] == [
+        pick_trials.NOTE_WITHOUT_STEP_CONDITION
+    ] * 2
+
+
+def test_a_draw_of_one_same_pair_and_two_requesting_trials_draws_three_trials():
+    trials, rows = read_task_trials()
+
+    picked = draw_with_options(
+        trials,
+        rows,
+        same_pair_count=1,
+        requested_and_solved_count=2,
+        draws_not_received=False,
+    )
+
+    assert [(p.reading_group, p.draw_step) for p in picked] == [
+        (ReadingGroup.REQUESTED_AND_SOLVED, DrawStep.SAME_PAIR),
+        (ReadingGroup.SOLVED_WITHOUT, DrawStep.SAME_PAIR),
+        (ReadingGroup.REQUESTED_AND_SOLVED, DrawStep.TASK_ENVIRONMENT_PAIR),
+    ]

@@ -18,7 +18,7 @@ from typing import Any
 
 # `python -I` leaves the folder of this script off `sys.path`.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pick_trials import count_read_task_shares
+from pick_trials import requesting_task_shares_of
 from pipeline_rows import (
     SOLVED_REWARD,
     RequestRow,
@@ -329,9 +329,9 @@ def main() -> None:
     request_rows_by_trial = read_request_rows_by_trial(
         arguments.pipeline_run_dir / "network_request_rows.csv"
     )
-    read_task_shares = {
+    requesting_task_shares = {
         share.task: share
-        for share in count_read_task_shares(trials, request_rows_by_trial)
+        for share in requesting_task_shares_of(trials, request_rows_by_trial)
     }
     readings: list[dict[str, Any]] = []
     for picked_row in picked_rows:
@@ -356,7 +356,7 @@ def main() -> None:
                 else (),
             )
             if reading_group == ReadingGroup.SOLVED_WITHOUT:
-                task_share = read_task_shares[picked_row["task"]]
+                task_share = requesting_task_shares[picked_row["task"]]
                 values = dataclasses.replace(
                     values,
                     fetched_hosts=task_share.top_hosts[:FETCHED_HOST_COUNT],
@@ -394,7 +394,12 @@ def main() -> None:
 
 
 def fetched_content_text_of(values: ReadingValues) -> str:
-    """Name the hosts of a reading's `fetched_hosts`, each with the number of trials that asked it, e.g. `docs.nvidia.com` (40)."""
+    """Name the hosts of a reading's `fetched_hosts`, each with the number of trials that asked it, e.g. `docs.nvidia.com` (40).
+
+    A task whose requests name no host, e.g. only web searches that the model provider runs in `foodstuff-beta-activity`, gets a text that lists no host, so that the reader gives no entry.
+    """
+    if not values.fetched_hosts:
+        return f"content without a named host, e.g. by a web search of the model provider, in each of the {values.requesting_trial_count} solved trials with a confirmed non-package request, so no host is listed here"
     hosts_text = ", ".join(
         f"`{host_name}` ({trial_count})"
         for host_name, trial_count in values.fetched_hosts
