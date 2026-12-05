@@ -1,0 +1,40 @@
+# Job-level Compose overlay that adds both network records to any task without
+# editing the task. Use this file when some phase restricts the network: Harbor then puts every
+# service without explicit networking, netlog included, into the egress
+# sidecar's network namespace.
+services:
+  connlog-init:
+    image: netlog-pilot:dev
+    command: ["init"]
+    network_mode: none
+    volumes:
+      - connlog-lib:/connlog-lib
+      - connlog-run:/run/connlog
+  main:
+    depends_on:
+      connlog-init:
+        condition: service_completed_successfully
+    volumes:
+      - connlog-lib:/opt/connlog:ro
+      - connlog-run:/run/connlog
+      # Mounted (not copied) so the agent cannot simply delete it.
+      - type: volume
+        source: connlog-lib
+        target: /etc/ld.so.preload
+        read_only: true
+        volume:
+          subpath: ld.so.preload
+  netlog:
+    image: netlog-pilot:dev
+    cap_add: [NET_RAW, NET_ADMIN]
+    healthcheck:
+      test: ["CMD", "test", "-f", "/netlog/ready"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+    volumes:
+      - connlog-run:/run/connlog
+    depends_on: [main]
+volumes:
+  connlog-lib: {}
+  connlog-run: {}

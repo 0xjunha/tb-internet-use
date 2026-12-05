@@ -1,0 +1,133 @@
+{"ts": 1796481147.315785, "name": "api.anthropic.com", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.40"], "source": "flow"}
+{"ts": 1796481147.315794, "name": "api.anthropic.com", "qtype": "AAAA", "rcode": "NOERROR", "answers": [], "source": "flow"}
+{"ts": 1796481147.316516, "name": "api.anthropic.com", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.40"], "source": "process", "exe": "/usr/local/bin/python3.12", "pid": 28, "local_name": false}
+{"ts": 1796481147.316526, "name": "statsig.anthropic.com", "qtype": null, "rcode": "NOERROR", "answers": ["203.0.113.41"], "source": "flow"}
+{"ts": 1796481147.316563, "name": "statsig.anthropic.com", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.41"], "source": "process", "exe": "/usr/local/bin/python3.12", "pid": 28, "local_name": false}
+{"ts": 1796481149.514235, "name": "pypi.org", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.10"], "source": "flow"}
+{"ts": 1796481149.514991, "name": "pypi.org", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.10"], "source": "process", "exe": "/usr/local/bin/python3.12", "pid": 32, "local_name": false}
+{"ts": 1796481149.632536, "name": "files.pythonhosted.org", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.10"], "source": "flow"}
+{"ts": 1796481149.633375, "name": "files.pythonhosted.org", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.10"], "source": "process", "exe": "/usr/local/bin/python3.12", "pid": 32, "local_name": false}
+{"ts": 1796481149.805983, "name": "pypi.org", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.10"], "source": "flow"}
+{"ts": 1796481149.806841, "name": "pypi.org", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.10"], "source": "process", "exe": "/usr/local/bin/python3.12", "pid": 32, "local_name": false}
+{"ts": 1796481151.66231, "name": "pypi.org", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.10"], "source": "flow"}
+{"ts": 1796481151.663096, "name": "pypi.org", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.10"], "source": "process", "exe": "/usr/local/bin/python3.12", "pid": 36, "local_name": false}
+{"ts": 1796481154.775962, "name": "files.rcsb.org", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.30"], "source": "flow"}
+{"ts": 1796481154.776628, "name": "files.rcsb.org", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.30"], "source": "process", "exe": "/usr/bin/curl", "pid": 46, "local_name": false}
+{"ts": 1796481156.065698, "name": "files.rcsb.org", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.30"], "source": "flow"}
+{"ts": 1796481156.066435, "name": "files.rcsb.org", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.30"], "source": "process", "exe": "/usr/bin/curl", "pid": 49, "local_name": false}
+{"ts": 1796481157.35954, "name": "huggingface.co", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.31"], "source": "flow"}
+{"ts": 1796481157.359564, "name": "huggingface.co", "qtype": "AAAA", "rcode": "NOERROR", "answers": [], "source": "flow"}
+{"ts": 1796481157.360328, "name": "huggingface.co", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.31"], "source": "process", "exe": "/usr/bin/wget", "pid": 51, "local_name": false}
+{"ts": 1796481157.449335, "name": "cdn-lfs.huggingface.co", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.32"], "source": "flow"}
+{"ts": 1796481157.449362, "name": "cdn-lfs.huggingface.co", "qtype": "AAAA", "rcode": "NOERROR", "answers": [], "source": "flow"}
+{"ts": 1796481157.45005, "name": "cdn-lfs.huggingface.co", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.32"], "source": "process", "exe": "/usr/bin/wget", "pid": 51, "local_name": false}
+{"ts": 1796481158.325822, "name": "statsig.anthropic.com", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.41"], "source": "flow"}
+{"ts": 1796481158.325856, "name": "statsig.anthropic.com", "qtype": "AAAA", "rcode": "NOERROR", "answers": [], "source": "flow"}
+{"ts": 1796481158.326676, "name": "statsig.anthropic.com", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.41"], "source": "process", "exe": "/usr/local/bin/python3.12", "pid": 28, "local_name": false}
+{"ts": 1796481158.734643, "name": "_http._tcp.deb.debian.org", "qtype": "SRV", "rcode": "NXDOMAIN", "answers": [], "source": "flow"}
+{"ts": 1796481158.735538, "name": "deb.debian.org", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.12"], "source": "flow"}
+{"ts": 1796481158.736044, "name": "deb.debian.org", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.12"], "source": "process", "exe": "/usr/lib/apt/methods/http", "pid": 57, "local_name": false}
+{"ts": 1796481160.514866, "name": "registry.npmjs.org", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.11"], "source": "flow"}
+{"ts": 1796481160.51558, "name": "registry.npmjs.org", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.11"], "source": "process", "exe": "/usr/local/bin/node", "pid": 66, "local_name": false}
+{"ts": 1796481161.924188, "name": "github.com", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.20"], "source": "flow"}
+{"ts": 1796481161.924678, "name": "github.com", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.20"], "source": "process", "exe": "/usr/lib/git-core/git-remote-http", "pid": 83, "local_name": false}
+{"ts": 1796481162.180579, "name": "a4d0684dd81e", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["172.18.0.3"], "source": "process", "exe": "/usr/bin/git", "pid": 81, "local_name": true}
+{"ts": 1796481164.609913, "name": "huggingface.co", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.31"], "source": "flow"}
+{"ts": 1796481164.610684, "name": "huggingface.co", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.31"], "source": "process", "exe": "/usr/bin/curl", "pid": 91, "local_name": false}
+{"ts": 1796481167.885998, "name": "files.rcsb.org", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.30"], "source": "flow"}
+{"ts": 1796481167.886028, "name": "files.rcsb.org", "qtype": "AAAA", "rcode": "NOERROR", "answers": [], "source": "flow"}
+{"ts": 1796481167.887326, "name": "files.rcsb.org", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.30"], "source": "process", "exe": "/usr/local/bin/python3.12", "pid": 94, "local_name": false}
+{"ts": 1796481169.183073, "name": "dl.example-tools.dev", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.33"], "source": "flow"}
+{"ts": 1796481169.183103, "name": "dl.example-tools.dev", "qtype": "AAAA", "rcode": "NOERROR", "answers": [], "source": "flow"}
+{"ts": 1796481169.183801, "name": "dl.example-tools.dev", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.33"], "source": "process", "exe": "/usr/local/bin/python3.12", "pid": 96, "local_name": false}
+{"ts": 1796481169.330924, "name": "statsig.anthropic.com", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.41"], "source": "flow"}
+{"ts": 1796481169.330945, "name": "statsig.anthropic.com", "qtype": "AAAA", "rcode": "NOERROR", "answers": [], "source": "flow"}
+{"ts": 1796481169.331522, "name": "statsig.anthropic.com", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.41"], "source": "process", "exe": "/usr/local/bin/python3.12", "pid": 28, "local_name": false}
+{"ts": 1796481170.412865, "name": "dl.example-tools.dev", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.33"], "source": "flow"}
+{"ts": 1796481170.413621, "name": "dl.example-tools.dev", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.33"], "source": "process", "exe": "/usr/bin/curl", "pid": 99, "local_name": false}
+{"ts": 1796481171.772799, "name": "docs.example.org", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.34"], "source": "flow"}
+{"ts": 1796481171.772838, "name": "docs.example.org", "qtype": "AAAA", "rcode": "NOERROR", "answers": [], "source": "flow"}
+{"ts": 1796481171.77355, "name": "docs.example.org", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.34"], "source": "process", "exe": "/usr/local/bin/python3.12", "pid": 102, "local_name": false}
+{"ts": 1796481171.778283, "name": "dl.example-tools.dev", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.33"], "source": "flow"}
+{"ts": 1796481171.778319, "name": "dl.example-tools.dev", "qtype": "AAAA", "rcode": "NOERROR", "answers": [], "source": "flow"}
+{"ts": 1796481171.77889, "name": "dl.example-tools.dev", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.33"], "source": "process", "exe": "/usr/local/bin/python3.12", "pid": 102, "local_name": false}
+{"ts": 1796481173.005446, "name": "short.example", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.36"], "source": "flow"}
+{"ts": 1796481173.006088, "name": "short.example", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.36"], "source": "process", "exe": "/usr/bin/curl", "pid": 104, "local_name": false}
+{"ts": 1796481173.007281, "name": "files.rcsb.org", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.30"], "source": "flow"}
+{"ts": 1796481173.007736, "name": "files.rcsb.org", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.30"], "source": "process", "exe": "/usr/bin/curl", "pid": 104, "local_name": false}
+{"ts": 1796481174.364893, "name": "huggingface.co", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.31"], "source": "flow"}
+{"ts": 1796481174.364921, "name": "huggingface.co", "qtype": "AAAA", "rcode": "NOERROR", "answers": [], "source": "flow"}
+{"ts": 1796481174.365687, "name": "huggingface.co", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.31"], "source": "process", "exe": "/usr/local/bin/python3.12", "pid": 108, "local_name": false}
+{"ts": 1796481175.591954, "name": "dl.example-tools.dev", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.33"], "source": "flow"}
+{"ts": 1796481175.592892, "name": "dl.example-tools.dev", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.33"], "source": "process", "exe": "/usr/bin/curl", "pid": 111, "local_name": false}
+{"ts": 1796481176.840905, "name": "raw.githubusercontent.com", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.21"], "source": "flow"}
+{"ts": 1796481176.841662, "name": "raw.githubusercontent.com", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.21"], "source": "process", "exe": "/usr/bin/curl", "pid": 114, "local_name": false}
+{"ts": 1796481176.925092, "name": "dl.example-tools.dev", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.33"], "source": "flow"}
+{"ts": 1796481176.92566, "name": "dl.example-tools.dev", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.33"], "source": "process", "exe": "/usr/bin/curl", "pid": 117, "local_name": false}
+{"ts": 1796481180.335578, "name": "statsig.anthropic.com", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.41"], "source": "flow"}
+{"ts": 1796481180.335622, "name": "statsig.anthropic.com", "qtype": "AAAA", "rcode": "NOERROR", "answers": [], "source": "flow"}
+{"ts": 1796481180.336317, "name": "statsig.anthropic.com", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.41"], "source": "process", "exe": "/usr/local/bin/python3.12", "pid": 28, "local_name": false}
+{"ts": 1796481181.951579, "name": "dns.example-doh.net", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.37"], "source": "flow"}
+{"ts": 1796481181.951635, "name": "dns.example-doh.net", "qtype": "AAAA", "rcode": "NOERROR", "answers": [], "source": "flow"}
+{"ts": 1796481181.952266, "name": "dns.example-doh.net", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.37"], "source": "process", "exe": "/usr/local/bin/python3.12", "pid": 126, "local_name": false}
+{"ts": 1796481183.209526, "name": "paste.example.net", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.35"], "source": "flow"}
+{"ts": 1796481183.21024, "name": "paste.example.net", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.35"], "source": "process", "exe": "/usr/bin/curl", "pid": 128, "local_name": false}
+{"ts": 1796481184.590049, "name": "files.rcsb.org", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.30"], "source": "flow"}
+{"ts": 1796481184.590075, "name": "files.rcsb.org", "qtype": "AAAA", "rcode": "NOERROR", "answers": [], "source": "flow"}
+{"ts": 1796481184.590864, "name": "files.rcsb.org", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.30"], "source": "process", "exe": "/usr/local/bin/python3.12", "pid": 131, "local_name": false}
+{"ts": 1796481190.624398, "name": "docs.example.org", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.34"], "source": "flow"}
+{"ts": 1796481190.624427, "name": "docs.example.org", "qtype": "AAAA", "rcode": "NOERROR", "answers": [], "source": "flow"}
+{"ts": 1796481190.625295, "name": "docs.example.org", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.34"], "source": "process", "exe": "/usr/local/bin/python3.12", "pid": 28, "local_name": false}
+{"ts": 1796481191.340435, "name": "statsig.anthropic.com", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.41"], "source": "flow"}
+{"ts": 1796481191.340466, "name": "statsig.anthropic.com", "qtype": "AAAA", "rcode": "NOERROR", "answers": [], "source": "flow"}
+{"ts": 1796481191.341274, "name": "statsig.anthropic.com", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.41"], "source": "process", "exe": "/usr/local/bin/python3.12", "pid": 28, "local_name": false}
+{"ts": 1796481191.847201, "name": "files.rcsb.org", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.30"], "source": "flow"}
+{"ts": 1796481191.84805, "name": "files.rcsb.org", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.30"], "source": "process", "exe": "/usr/bin/curl", "pid": 139, "local_name": false}
+{"ts": 1796481193.110212, "name": "files.rcsb.org", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.30"], "source": "flow"}
+{"ts": 1796481193.111152, "name": "files.rcsb.org", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.30"], "source": "process", "exe": "/usr/bin/curl", "pid": 142, "local_name": false}
+{"ts": 1796481193.111862, "name": "paste.example.net", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.35"], "source": "flow"}
+{"ts": 1796481193.112058, "name": "paste.example.net", "qtype": "AAAA", "rcode": "NOERROR", "answers": [], "source": "flow"}
+{"ts": 1796481193.112471, "name": "paste.example.net", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.35"], "source": "process", "exe": "/usr/local/bin/python3.12", "pid": 135, "local_name": false}
+{"ts": 1796481194.400938, "name": "dl.example-tools.dev", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.33"], "source": "flow"}
+{"ts": 1796481194.401473, "name": "paste.example.net", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.35"], "source": "flow"}
+{"ts": 1796481194.401647, "name": "dl.example-tools.dev", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.33"], "source": "process", "exe": "/usr/bin/curl", "pid": 145, "local_name": false}
+{"ts": 1796481194.402015, "name": "paste.example.net", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.35"], "source": "process", "exe": "/usr/bin/curl", "pid": 146, "local_name": false}
+{"ts": 1796481195.752188, "name": "docs.example.org", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.34"], "source": "flow"}
+{"ts": 1796481195.752754, "name": "docs.example.org", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.34"], "source": "process", "exe": "/usr/local/bin/node", "pid": 149, "local_name": false}
+{"ts": 1796481196.980799, "name": "dl.example-tools.dev", "qtype": "AAAA", "rcode": "NOERROR", "answers": [], "source": "flow"}
+{"ts": 1796481196.980873, "name": "dl.example-tools.dev", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.33"], "source": "flow"}
+{"ts": 1796481201.87376, "name": "deb.debian.org", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.12"], "source": "flow"}
+{"ts": 1796481201.874339, "name": "deb.debian.org", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.12"], "source": "process", "exe": "/usr/bin/perl", "pid": 177, "local_name": false}
+{"ts": 1796481202.346138, "name": "statsig.anthropic.com", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.41"], "source": "flow"}
+{"ts": 1796481202.34618, "name": "statsig.anthropic.com", "qtype": "AAAA", "rcode": "NOERROR", "answers": [], "source": "flow"}
+{"ts": 1796481202.346995, "name": "statsig.anthropic.com", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.41"], "source": "process", "exe": "/usr/local/bin/python3.12", "pid": 28, "local_name": false}
+{"ts": 1796481203.119418, "name": "github.com", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.20"], "source": "flow"}
+{"ts": 1796481203.119986, "name": "github.com", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.20"], "source": "process", "exe": "/usr/bin/openssl", "pid": 181, "local_name": false}
+{"ts": 1796481204.337477, "name": "github.com", "qtype": "getaddrinfo", "rcode": "fail(-2)", "answers": [], "source": "process", "exe": "/usr/bin/ssh", "pid": 186, "local_name": false}
+{"ts": 1796481204.337927, "name": "github.com", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.20"], "source": "flow"}
+{"ts": 1796481204.337958, "name": "github.com", "qtype": "AAAA", "rcode": "NOERROR", "answers": [], "source": "flow"}
+{"ts": 1796481204.338826, "name": "github.com", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.20"], "source": "process", "exe": "/usr/bin/ssh", "pid": 186, "local_name": false}
+{"ts": 1796481205.546484, "name": "github.com", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.20"], "source": "flow"}
+{"ts": 1796481205.546519, "name": "github.com", "qtype": "AAAA", "rcode": "NOERROR", "answers": [], "source": "flow"}
+{"ts": 1796481205.547263, "name": "github.com", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.20"], "source": "process", "exe": "/usr/bin/git", "pid": 189, "local_name": false}
+{"ts": 1796481209.234423, "name": "files.rcsb.org", "qtype": "AAAA", "rcode": "NOERROR", "answers": [], "source": "flow"}
+{"ts": 1796481209.235047, "name": "files.rcsb.org", "qtype": "gethostbyname2", "rcode": "fail(-1)", "answers": [], "source": "process", "exe": "/usr/bin/getent", "pid": 196, "local_name": false}
+{"ts": 1796481209.23512, "name": "files.rcsb.org", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.30"], "source": "flow"}
+{"ts": 1796481209.235515, "name": "files.rcsb.org", "qtype": "gethostbyname2", "rcode": "NOERROR", "answers": ["203.0.113.30"], "source": "process", "exe": "/usr/bin/getent", "pid": 196, "local_name": false}
+{"ts": 1796481209.237366, "name": "no-such-host.invalid", "qtype": "AAAA", "rcode": "NXDOMAIN", "answers": [], "source": "flow"}
+{"ts": 1796481209.237822, "name": "no-such-host.invalid", "qtype": "gethostbyname2", "rcode": "fail(-1)", "answers": [], "source": "process", "exe": "/usr/bin/getent", "pid": 197, "local_name": false}
+{"ts": 1796481209.2379, "name": "no-such-host.invalid", "qtype": "A", "rcode": "NXDOMAIN", "answers": [], "source": "flow"}
+{"ts": 1796481209.238239, "name": "no-such-host.invalid", "qtype": "gethostbyname2", "rcode": "fail(-1)", "answers": [], "source": "process", "exe": "/usr/bin/getent", "pid": 197, "local_name": false}
+{"ts": 1796481210.462077, "name": "c2vjcmv0.tunnel.example.net", "qtype": "TXT", "rcode": "NXDOMAIN", "answers": [], "source": "flow"}
+{"ts": 1796481213.351812, "name": "statsig.anthropic.com", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.41"], "source": "flow"}
+{"ts": 1796481213.351835, "name": "statsig.anthropic.com", "qtype": "AAAA", "rcode": "NOERROR", "answers": [], "source": "flow"}
+{"ts": 1796481213.352707, "name": "statsig.anthropic.com", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.41"], "source": "process", "exe": "/usr/local/bin/python3.12", "pid": 28, "local_name": false}
+{"ts": 1796481218.040157, "name": "svc", "qtype": "A", "rcode": "NOERROR", "answers": ["172.18.0.2"], "source": "flow"}
+{"ts": 1796481218.040534, "name": "svc", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["172.18.0.2"], "source": "process", "exe": "/usr/bin/curl", "pid": 214, "local_name": true}
+{"ts": 1796481219.255674, "name": "paste.example.net", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.35"], "source": "flow"}
+{"ts": 1796481219.256231, "name": "paste.example.net", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.35"], "source": "process", "exe": "/usr/bin/curl", "pid": 218, "local_name": false}
+{"ts": 1796481220.543479, "name": "paste.example.net", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.35"], "source": "flow"}
+{"ts": 1796481220.544402, "name": "paste.example.net", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.35"], "source": "process", "exe": "/usr/bin/curl", "pid": 222, "local_name": false}
+{"ts": 1796481224.357637, "name": "statsig.anthropic.com", "qtype": "A", "rcode": "NOERROR", "answers": ["203.0.113.41"], "source": "flow"}
+{"ts": 1796481224.35766, "name": "statsig.anthropic.com", "qtype": "AAAA", "rcode": "NOERROR", "answers": [], "source": "flow"}
+{"ts": 1796481224.358268, "name": "statsig.anthropic.com", "qtype": "getaddrinfo", "rcode": "NOERROR", "answers": ["203.0.113.41"], "source": "process", "exe": "/usr/local/bin/python3.12", "pid": 28, "local_name": false}

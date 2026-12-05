@@ -1,0 +1,6 @@
+# The task's own second container, so the probe can tell task-internal traffic
+# from internet traffic.
+services:
+  svc:
+    image: python:3.12-slim
+    command: ["python3", "-m", "http.server", "8080"]

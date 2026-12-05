@@ -1,0 +1,36 @@
+schema_version = "1.4"
+
+artifacts = [
+  { source = "/netlog", destination = "netlog", service = "netlog" },
+  { source = "/opt/probe-out", destination = "probe-out" },
+]
+
+[task]
+name = "netlog-pilot/netprobe-@COND@"
+version = "1.0.0"
+authors = []
+keywords = ["network", "probe"]
+
+[metadata]
+difficulty = "easy"
+category = "infrastructure"
+
+[environment]
+build_timeout_sec = 900.0
+cpus = 2
+memory_mb = 4096
+storage_mb = 10240
+network_mode = "public"
+
+[agent]
+timeout_sec = 900.0
+@AGENT_NET@
+
+[verifier]
+timeout_sec = 120.0
+
+# Stop Zeek cleanly so connections that are still open get their final line.
+[[verifier.collect]]
+service = "netlog"
+command = "pkill -INT zeek; sleep 3; true"
+timeout_sec = 30

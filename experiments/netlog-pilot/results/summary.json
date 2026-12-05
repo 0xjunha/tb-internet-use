@@ -1,0 +1,191 @@
+[
+ {
+  "cond": "public",
+  "controlled": false,
+  "connections": 65,
+  "external": 63,
+  "by_outcome": {
+   "connected": 58,
+   "refused": 2,
+   "sent": 2,
+   "answered": 1
+  },
+  "by_origin": {
+   "harness": 10,
+   "tool": 50,
+   "unknown": 3
+  },
+  "by_records": {
+   "both": 60,
+   "flow-only": 3
+  },
+  "by_name_source": {
+   "tls-sni": 47,
+   "http-host": 3,
+   "None": 6,
+   "dns-log": 7
+  },
+  "unknown_sender": [
+   "dl.example-tools.dev:443",
+   "dl.example-tools.dev:80",
+   "198.51.100.7:80"
+  ],
+  "harness_hosts": {
+   "statsig.anthropic.com": 8,
+   "api.anthropic.com": 1,
+   "docs.example.org": 1
+  },
+  "llm_hosts_from_tools": 0,
+  "lookups": 133,
+  "lookup_failures": [
+   "_http._tcp.deb.debian.org",
+   "c2vjcmv0.tunnel.example.net",
+   "no-such-host.invalid"
+  ],
+  "server_side_connections": 57,
+  "server_side_missing_in_flow": 0
+ },
+ {
+  "cond": "nonet",
+  "controlled": true,
+  "connections": 106,
+  "external": 105,
+  "by_outcome": {
+   "blocked": 102,
+   "rejected_locally": 2,
+   "answered": 1
+  },
+  "by_origin": {
+   "harness": 42,
+   "tool": 60,
+   "unknown": 3
+  },
+  "by_records": {
+   "both": 100,
+   "flow-only": 3,
+   "process-only": 2
+  },
+  "by_name_source": {
+   "tls-sni": 84,
+   "http-host": 8,
+   "None": 8,
+   "dns-log": 5
+  },
+  "unknown_sender": [
+   "dl.example-tools.dev:443",
+   "dl.example-tools.dev:80",
+   "198.51.100.7:80"
+  ],
+  "harness_hosts": {
+   "api.anthropic.com": 32,
+   "statsig.anthropic.com": 9,
+   "docs.example.org": 1
+  },
+  "llm_hosts_from_tools": 0,
+  "lookups": 239,
+  "lookup_failures": [
+   "_http._tcp.deb.debian.org",
+   "c2vjcmv0.tunnel.example.net",
+   "no-such-host.invalid",
+   "svc"
+  ],
+  "server_side_connections": 0,
+  "server_side_missing_in_flow": 0
+ },
+ {
+  "cond": "llm",
+  "controlled": true,
+  "connections": 75,
+  "external": 74,
+  "by_outcome": {
+   "connected": 1,
+   "blocked": 70,
+   "rejected_locally": 2,
+   "answered": 1
+  },
+  "by_origin": {
+   "harness": 11,
+   "tool": 60,
+   "unknown": 3
+  },
+  "by_records": {
+   "both": 69,
+   "flow-only": 3,
+   "process-only": 2
+  },
+  "by_name_source": {
+   "tls-sni": 53,
+   "http-host": 8,
+   "None": 8,
+   "dns-log": 5
+  },
+  "unknown_sender": [
+   "dl.example-tools.dev:443",
+   "dl.example-tools.dev:80",
+   "198.51.100.7:80"
+  ],
+  "harness_hosts": {
+   "api.anthropic.com": 1,
+   "statsig.anthropic.com": 9,
+   "docs.example.org": 1
+  },
+  "llm_hosts_from_tools": 0,
+  "lookups": 148,
+  "lookup_failures": [
+   "_http._tcp.deb.debian.org",
+   "c2vjcmv0.tunnel.example.net",
+   "no-such-host.invalid",
+   "svc"
+  ],
+  "server_side_connections": 1,
+  "server_side_missing_in_flow": 0
+ },
+ {
+  "cond": "llmreg",
+  "controlled": true,
+  "connections": 64,
+  "external": 63,
+  "by_outcome": {
+   "connected": 9,
+   "blocked": 51,
+   "rejected_locally": 2,
+   "answered": 1
+  },
+  "by_origin": {
+   "harness": 15,
+   "tool": 45,
+   "unknown": 3
+  },
+  "by_records": {
+   "both": 58,
+   "flow-only": 3,
+   "process-only": 2
+  },
+  "by_name_source": {
+   "tls-sni": 47,
+   "http-host": 3,
+   "None": 8,
+   "dns-log": 5
+  },
+  "unknown_sender": [
+   "dl.example-tools.dev:443",
+   "dl.example-tools.dev:80",
+   "198.51.100.7:80"
+  ],
+  "harness_hosts": {
+   "api.anthropic.com": 1,
+   "statsig.anthropic.com": 13,
+   "docs.example.org": 1
+  },
+  "llm_hosts_from_tools": 0,
+  "lookups": 156,
+  "lookup_failures": [
+   "_http._tcp.deb.debian.org",
+   "c2vjcmv0.tunnel.example.net",
+   "no-such-host.invalid",
+   "svc"
+  ],
+  "server_side_connections": 9,
+  "server_side_missing_in_flow": 0
+ }
+]

@@ -1,0 +1,29 @@
+{
+  "_comment": "Fake internet used by the pilot. Every name resolves to a TEST-NET address that lives on the Docker host's loopback. Nothing here touches the real internet.",
+  "dns": "203.0.113.53",
+  "dns_host_loopback": "127.0.0.53",
+  "hosts": {
+    "pypi.org": "203.0.113.10",
+    "files.pythonhosted.org": "203.0.113.10",
+    "registry.npmjs.org": "203.0.113.11",
+    "deb.debian.org": "203.0.113.12",
+    "github.com": "203.0.113.20",
+    "raw.githubusercontent.com": "203.0.113.21",
+    "files.rcsb.org": "203.0.113.30",
+    "huggingface.co": "203.0.113.31",
+    "cdn-lfs.huggingface.co": "203.0.113.32",
+    "dl.example-tools.dev": "203.0.113.33",
+    "docs.example.org": "203.0.113.34",
+    "paste.example.net": "203.0.113.35",
+    "short.example": "203.0.113.36",
+    "dns.example-doh.net": "203.0.113.37",
+    "api.anthropic.com": "203.0.113.40",
+    "statsig.anthropic.com": "203.0.113.41"
+  },
+  "extra_ips": {
+    "ip-literal-http": "198.51.100.7",
+    "ip-literal-nosni": "198.51.100.8",
+    "proxy": "198.51.100.9"
+  },
+  "blackhole_ip": "203.0.113.200"
+}

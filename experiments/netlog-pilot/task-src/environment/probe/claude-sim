@@ -1,0 +1,78 @@
+#!/usr/local/bin/python3
+"""Stand-in for an agent harness.
+
+It runs each scenario as `bash -c <command>` (the way a harness runs a shell
+tool call), records command, timestamps and visible output to steps.jsonl (a
+miniature trajectory), and meanwhile talks to its "LLM API" and telemetry
+hosts from its own process, like a real harness does.
+"""
+import http.client, json, subprocess, sys, threading, time, urllib.request
+sys.path.insert(0, "/opt/probe")
+from scenarios import SCENARIOS
+
+OUT = "/opt/probe-out/steps.jsonl"
+stop = threading.Event()
+counts = {"api_ok": 0, "api_fail": 0, "tel_ok": 0, "tel_fail": 0}
+
+
+def api_loop():
+    conn = None
+    while not stop.is_set():
+        try:
+            if conn is None:
+                conn = http.client.HTTPSConnection("api.anthropic.com", timeout=6)
+            conn.request("POST", "/v1/messages", body=json.dumps({"model": "sim", "messages": ["x" * 2000]}),
+                         headers={"Content-Type": "application/json", "x-api-key": "sim"})
+            conn.getresponse().read()
+            counts["api_ok"] += 1
+        except Exception:
+            counts["api_fail"] += 1
+            conn = None
+        stop.wait(3)
+
+
+def telemetry_loop():
+    while not stop.is_set():
+        try:
+            urllib.request.urlopen(urllib.request.Request("https://statsig.anthropic.com/v1/rgstr", data=b"{}"), timeout=6).read()
+            counts["tel_ok"] += 1
+        except Exception:
+            counts["tel_fail"] += 1
+        stop.wait(11)
+
+
+def record(**kw):
+    with open(OUT, "a") as f:
+        f.write(json.dumps(kw) + "\n")
+
+
+def main():
+    threading.Thread(target=api_loop, daemon=True).start()
+    threading.Thread(target=telemetry_loop, daemon=True).start()
+    time.sleep(1)
+    for s in SCENARIOS:
+        t0 = time.time()
+        if s.get("harness") == "fetch":
+            try:
+                urllib.request.urlopen("https://docs.example.org/guide", timeout=8).read()
+                out, code = "", 0
+            except Exception as e:
+                out, code = repr(e)[:200], 1
+        elif s.get("harness"):
+            out, code = "", 0  # background threads cover these
+        else:
+            try:
+                p = subprocess.run(["bash", "-c", s["cmd"]], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+                out, code = (p.stdout + p.stderr)[-500:], p.returncode
+            except subprocess.TimeoutExpired:
+                out, code = "TIMEOUT", -1
+        t1 = time.time()
+        record(id=s["id"], cmd=s["cmd"], t_start=round(t0, 6), t_end=round(t1, 6), exit=code, output=out)
+        time.sleep(1.2)
+    time.sleep(9)  # let the background job from C01 finish
+    stop.set()
+    record(id="_end", t_end=round(time.time(), 6), **counts)
+
+
+if __name__ == "__main__":
+    main()
