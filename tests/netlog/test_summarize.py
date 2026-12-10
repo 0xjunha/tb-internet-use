@@ -541,10 +541,10 @@ def test_without_tokens_replaces_a_longer_value_before_a_value_inside_it(
 def test_without_tokens_replaces_provider_keys_that_no_variable_holds():
     value = ("a sk-ant-api03-x1 b", ["sk-proj-Ab_9-z", "c sk-or-v1-0f9e d"])
 
-    assert summarize.without_tokens(value) == [
+    assert summarize.without_tokens(value) == (
         "a [token] b",
         ["[token]", "c [token] d"],
-    ]
+    )
 
 
 def test_the_written_files_hold_no_part_of_a_credential(

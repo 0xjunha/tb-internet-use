@@ -1,4 +1,4 @@
-"""Reduce one Harbor trial to three files without task text, command text or model output.
+"""Reduce one Harbor trial to four files without task text, command text or model output.
 
     python3 netlog/summarize.py <trial-dir> <out-dir> [--run-option KEY=VALUE]...
 
@@ -7,6 +7,7 @@
 | `run.json` | The trial | Task, trial, the `--run-option` pairs, reward, exception type, times, which recorders left records, which failed, what input could not be read, mitmproxy's lines and flows that joined no connection, counts and hosts of external connections by origin | Exception message, the harness's error text, the trajectory |
 | `steps.jsonl` | A step of the trajectory | Step id, time, tool names | Arguments of the tool calls, model text |
 | `connections.jsonl` | A connection attempt | Host, port, program name, origin, outcome, bytes, the candidate step, and the method, host, first 80 characters of the path, status and size of each request | Command lines, query strings, bodies, mitmproxy's error text |
+| `internet_use.tsv` | A group of external connections with the same origin, candidate step, program, host, host source and port, made by `internet_use.py` | Counts of connections, outcomes, requests and statuses, bytes, and up to three paths | What `connections.jsonl` leaves out, and the time, protocol and address of each connection |
 
 A URL path can still hold words of a task, e.g. the name of a package the task asked for. Credentials of the model providers are replaced in every file as a last guard.
 
@@ -20,7 +21,7 @@ import re
 import sys
 from collections import Counter
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields, is_dataclass, replace
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -33,6 +34,7 @@ from agent_harnesses import (
     UnknownAgentError,
     harness_for,
 )
+from internet_use import internet_use_rows_from, internet_use_tsv_of
 from netrecord import (
     Connection,
     NetworkRecords,
@@ -138,9 +140,9 @@ class RunSummary:
 
 
 def main() -> None:
-    """Summarize the trial named on the command line and write the three files."""
+    """Summarize the trial named on the command line and write the four files."""
     parser = argparse.ArgumentParser(
-        description="Reduce one Harbor trial to run.json, steps.jsonl and connections.jsonl."
+        description="Reduce one Harbor trial to run.json, steps.jsonl, connections.jsonl and internet_use.tsv."
     )
     parser.add_argument("trial_dir", type=Path)
     parser.add_argument("out_dir", type=Path)
@@ -217,7 +219,7 @@ def write_trial_summary(
     connections: list[ConnectionSummary],
     out_dir: Path,
 ) -> None:
-    """Write `run.json`, `steps.jsonl` and `connections.jsonl` into `out_dir`."""
+    """Write `run.json`, `steps.jsonl`, `connections.jsonl` and `internet_use.tsv` into `out_dir`."""
     out_dir.mkdir(parents=True, exist_ok=True)
     step_rows = [
         {"step_id": step.step_id, "ts": step.ts, "tools": step.tools} for step in steps
@@ -230,6 +232,13 @@ def write_trial_summary(
     )
     (out_dir / "connections.jsonl").write_text(
         "".join(json.dumps(without_tokens(asdict(c))) + "\n" for c in connections)
+    )
+    internet_use_rows = internet_use_rows_from(
+        connections, steps, has_proxy_record=run.has_records[Recorder.MITMPROXY]
+    )
+    (out_dir / "internet_use.tsv").write_text(
+        internet_use_tsv_of(without_tokens(row) for row in internet_use_rows),
+        encoding="utf-8",
     )
 
 
@@ -527,14 +536,24 @@ def hosts_of(connections: list[ConnectionSummary]) -> dict[str, int]:
 
 
 def without_tokens(value: Any) -> Any:
-    """Replace, in every string of a value made of dicts, lists and tuples, the value of each environment variable that `CREDENTIAL_VARIABLE_PATTERN` names and each key that `PROVIDER_KEY_PATTERNS` finds with `[token]`.
+    """Replace, in every string of a value made of dataclasses, dicts, lists and tuples, the value of each environment variable that `CREDENTIAL_VARIABLE_PATTERN` names and each key that `PROVIDER_KEY_PATTERNS` finds with `[token]`.
 
-    It runs on the rows as they are written, and also on a request's URL before its path is cut to `URL_PATH_LENGTH` characters, since a key cut in two would no longer equal the value. Any model provider can be used, so the variables are found by name rather than listed. A placeholder value such as `dummy` is then replaced wherever that word occurs in a string, which errs on the safe side. Numbers, booleans and keys stay as they are, so a variable set to `1` cannot break a number such as a reward.
+    It runs on the rows as they are written, and also on a request's URL before its path is cut to `URL_PATH_LENGTH` characters, since a key cut in two would no longer equal the value. Any model provider can be used, so the variables are found by name rather than listed. A placeholder value such as `dummy` is then replaced wherever that word occurs in a string, which errs on the safe side. Numbers, booleans and keys stay as they are, so a variable set to `1` cannot break a number such as a reward. A dataclass such as `InternetUseRow` keeps its type, so it is written after its strings are replaced, and its counts stay numbers until then.
     """
+    if is_dataclass(value) and not isinstance(value, type):
+        return replace(
+            value,
+            **{
+                field.name: without_tokens(getattr(value, field.name))
+                for field in fields(value)
+            },
+        )
     if isinstance(value, dict):
         return {key: without_tokens(item) for key, item in value.items()}
-    if isinstance(value, list | tuple):
+    if isinstance(value, list):
         return [without_tokens(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(without_tokens(item) for item in value)
     if not isinstance(value, str):
         return value
     for credential in credential_values_of(os.environ):
