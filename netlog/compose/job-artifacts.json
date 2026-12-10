@@ -1,0 +1,5 @@
+{
+  "artifacts": [
+    { "source": "/netlog", "destination": "netlog", "service": "netlog" }
+  ]
+}

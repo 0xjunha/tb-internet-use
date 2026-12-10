@@ -1,0 +1,7 @@
+# Same as build-netlog.yaml, for the recording proxy image.
+# Pass after proxy.yaml and proxy-main-network.yaml.
+services:
+  mitm-init:
+    build:
+      context: /harbor/environment/_netlog
+      dockerfile: proxy/Dockerfile

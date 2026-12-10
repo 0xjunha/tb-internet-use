@@ -1,0 +1,47 @@
+# Job-level Compose overlay that adds the flow record (Zeek) and the process
+# record (connlog.so) to any task without editing the task.
+# Alone it fits local Docker when some phase restricts the network. Harbor then
+# puts every service without explicit networking, netlog included, into the
+# network namespace of its egress sidecar, where the task's traffic passes.
+# When no phase restricts the network, add netlog-main-network.yaml.
+services:
+  connlog-init:
+    image: tb-netlog:dev
+    command: ["init"]
+    network_mode: none
+    volumes:
+      - connlog-lib:/connlog-lib
+      - connlog-run:/run/connlog
+  main:
+    depends_on:
+      connlog-init:
+        condition: service_completed_successfully
+    volumes:
+      - connlog-lib:/opt/connlog:ro
+      - connlog-run:/run/connlog
+      # Mounted (not copied) so the agent cannot simply delete it.
+      - type: volume
+        source: connlog-lib
+        target: /etc/ld.so.preload
+        read_only: true
+        volume:
+          subpath: ld.so.preload
+  netlog:
+    image: tb-netlog:dev
+    # Zeek opens raw packet sockets on every interface.
+    cap_add: [NET_RAW]
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /netlog/ready && test ! -f /netlog/failed"]
+      # A check every second while Zeek starts, for at most 30 s, which
+      # START_SECONDS in zeek/entrypoint.sh equals. Afterwards only
+      # `docker ps` shows the health, so a check every five minutes is enough.
+      start_period: 30s
+      start_interval: 1s
+      interval: 5m
+      timeout: 3s
+      retries: 1
+    volumes:
+      - connlog-run:/run/connlog
+volumes:
+  connlog-lib: {}
+  connlog-run: {}

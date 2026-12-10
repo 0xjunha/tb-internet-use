@@ -1,0 +1,9 @@
+# Pass after proxy.yaml when no phase restricts the network (local Docker with
+# a public network, and Modal). The proxy and its rules then go into the task
+# container's own network namespace, where its traffic leaves. `network_mode`
+# also makes them start after main.
+services:
+  mitm:
+    network_mode: "service:main"
+  mitm-rules:
+    network_mode: "service:main"

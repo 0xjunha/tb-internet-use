@@ -1,0 +1,558 @@
+"""Reduce one Harbor trial to three files without task text, command text or model output.
+
+    python3 netlog/summarize.py <trial-dir> <out-dir> [--run-option KEY=VALUE]...
+
+| File | One line is | Holds | Leaves out |
+|---|---|---|---|
+| `run.json` | The trial | Task, trial, the `--run-option` pairs, reward, exception type, times, which recorders left records, which failed, what input could not be read, mitmproxy's lines and flows that joined no connection, counts and hosts of external connections by origin | Exception message, the harness's error text, the trajectory |
+| `steps.jsonl` | A step of the trajectory | Step id, time, tool names | Arguments of the tool calls, model text |
+| `connections.jsonl` | A connection attempt | Host, port, program name, origin, outcome, bytes, the candidate step, and the method, host, first 80 characters of the path, status and size of each request | Command lines, query strings, bodies, mitmproxy's error text |
+
+A URL path can still hold words of a task, e.g. the name of a package the task asked for. Credentials of the model providers are replaced in every file as a last guard.
+
+What differs between harnesses, i.e. the command line of the harness process and the tool arguments that hold a command or a URL, comes from `agent_harnesses.py` by the agent name Harbor gives the trial.
+"""
+
+import argparse
+import json
+import os
+import re
+import sys
+from collections import Counter
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass
+from datetime import datetime
+from pathlib import Path, PurePosixPath
+from typing import Any
+from urllib.parse import urlsplit
+
+sys.path.insert(0, str(Path(__file__).parent))
+from agent_harnesses import (
+    Harness,
+    HarnessToolArgument,
+    UnknownAgentError,
+    harness_for,
+)
+from netrecord import (
+    Connection,
+    NetworkRecords,
+    Origin,
+    Recorder,
+    merge_network_records,
+)
+
+# A pattern that no command line matches, for an agent that starts no harness process, e.g. `oracle`.
+NO_PROCESS_PATTERN = re.compile(r"(?!)")
+# How much of a URL path is kept. A path names what was fetched, while its end often holds long ids.
+URL_PATH_LENGTH = 80
+# Characters that separate the words of a shell command.
+SHELL_WORD_SEPARATORS = re.compile(r"[\s'\"\\$`|;&<>(){}]+")
+# Keys of the model providers that the harnesses of `agent_harnesses.py` run with, by the prefix each provider gives its keys, so that a key is replaced even when the shell that runs this script does not hold it.
+PROVIDER_KEY_PATTERNS = {
+    "Anthropic": re.compile(r"sk-ant-[A-Za-z0-9_-]+"),
+    "OpenAI": re.compile(r"sk-proj-[A-Za-z0-9_-]+"),
+    "OpenRouter": re.compile(r"sk-or-v1-[A-Za-z0-9_-]+"),
+}
+# Names of environment variables whose values are replaced in every file, i.e. names with `API_KEY`, `TOKEN` or `SECRET` as a part between underscores, e.g. `OPENAI_API_KEY`, `AWS_BEARER_TOKEN_BEDROCK` and `AWS_SECRET_ACCESS_KEY`. A bare `KEY` is left out, since a variable such as `FOO_KEY=1` would turn every `1` into the marker.
+CREDENTIAL_VARIABLE_PATTERN = re.compile(r"(^|_)(API_KEY|TOKEN|SECRET)(_|$)")
+
+
+@dataclass(frozen=True)
+class TrajectoryStep:
+    """A step of the ATIF trajectory with the parts of its tool calls that `candidate_step_for` and `fetch_step_for` compare. Only `step_id`, `ts` and `tools` are written."""
+
+    step_id: int | None
+    ts: float | None
+    tools: tuple[str | None, ...]
+    # The command texts of the calls, from the arguments that `Harness.command_arguments` names, e.g. `Bash.command`.
+    commands: tuple[str, ...]
+    # The hosts of the URLs of the calls, from the arguments that `Harness.url_arguments` names, e.g. `WebFetch.url`.
+    url_hosts: frozenset[str]
+
+
+@dataclass(frozen=True)
+class RequestSummary:
+    """A request that mitmproxy read on a connection, part of a `ConnectionSummary`."""
+
+    method: str | None
+    host: str | None
+    path: str | None
+    status: int | None
+    resp_bytes: int | None
+
+
+@dataclass(frozen=True)
+class ConnectionSummary:
+    """A connection attempt without command lines, one line of the summary's `connections.jsonl`."""
+
+    ts: float
+    proto: str
+    host: str | None
+    host_source: str | None
+    dns_name_ambiguous: bool
+    dst_ip: str
+    dst_port: int | None
+    scope: str
+    outcome: str
+    bytes_out: int | None
+    bytes_in: int | None
+    records: str
+    origin: Origin
+    # The base name of the program, e.g. `pip`.
+    program: str | None
+    # The step that probably started the connection, picked by `candidate_step_for` or `fetch_step_for`. A guess.
+    candidate_step_id: int | None
+    # For a tool, whether the program or an ancestor ran with arguments that are all words of the candidate step's command. None when either is missing.
+    step_command_match: bool | None
+    requests: tuple[RequestSummary, ...]
+    proxy_error_kinds: tuple[str, ...]
+    proxy_passthrough: bool
+
+
+@dataclass(frozen=True)
+class RunSummary:
+    """What a reader needs to use and to trust one trial, written as `run.json`."""
+
+    task: str | None
+    trial: str | None
+    # Pairs given with `--run-option`, e.g. the run id and the arm.
+    run_options: dict[str, str]
+    reward: float | None
+    exception_type: str | None
+    started_at: str | None
+    finished_at: str | None
+    # Whether `result.json` and the trajectory were read. Without them most fields above are null.
+    result_readable: bool
+    trajectory_readable: bool
+    has_records: dict[str, bool]
+    # Lines of `artifacts/netlog/failed`, each a recorder that did not start or stopped. Empty when every recorder ran.
+    recorder_failures: tuple[str, ...]
+    # mitmproxy's lines that joined no connection, and its flows that no connection claimed, see `NetworkRecords`. None without network records.
+    unjoined_proxy_lines: int | None
+    unclaimed_proxy_flows: int | None
+    missing_files: tuple[str, ...]
+    unreadable_lines: dict[str, int]
+    external_connections_by_origin: dict[str, int]
+    # `host:port` and the number of external connections to it, for each origin.
+    external_hosts_by_origin: dict[str, dict[str, int]]
+
+
+def main() -> None:
+    """Summarize the trial named on the command line and write the three files."""
+    parser = argparse.ArgumentParser(
+        description="Reduce one Harbor trial to run.json, steps.jsonl and connections.jsonl."
+    )
+    parser.add_argument("trial_dir", type=Path)
+    parser.add_argument("out_dir", type=Path)
+    parser.add_argument(
+        "--run-option",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="a pair written to run.json under run_options, e.g. arm=proxy, and can be given again",
+    )
+    arguments = parser.parse_args()
+    run_options = run_options_from(arguments.run_option, parser)
+    try:
+        run, steps, connections = summarize_trial(
+            arguments.trial_dir, run_options=run_options
+        )
+    except UnknownAgentError as error:
+        sys.exit(f"summarize.py: {error}")
+    write_trial_summary(run, steps, connections, arguments.out_dir)
+    print(
+        f"{run.task} reward={run.reward} exception={run.exception_type} "
+        f"steps={len(steps)} external={sum(run.external_connections_by_origin.values())} "
+        f"recorder_failures={len(run.recorder_failures)}"
+    )
+
+
+def run_options_from(
+    pairs: list[str], parser: argparse.ArgumentParser
+) -> dict[str, str]:
+    options: dict[str, str] = {}
+    for pair in pairs:
+        key, separator, value = pair.partition("=")
+        if not separator or not key:
+            parser.error(f"--run-option needs KEY=VALUE, got {pair!r}")
+        if key in options:
+            parser.error(f"--run-option {key} is given twice")
+        options[key] = value
+    return options
+
+
+def summarize_trial(
+    trial_dir: Path, *, run_options: dict[str, str]
+) -> tuple[RunSummary, list[TrajectoryStep], list[ConnectionSummary]]:
+    """Read the trial's result, trajectory and network records, and reduce them to the run, its steps and its connections."""
+    result = read_json_object(trial_dir / "result.json")
+    harness = harness_of(result, read_json_object(trial_dir / "config.json"))
+    trajectory = read_json_object(trial_dir / "agent" / "trajectory.json")
+    steps = steps_from(trajectory, harness)
+    artifacts_dir = trial_dir / "artifacts"
+    records = (
+        merge_network_records(
+            artifacts_dir,
+            harness_pattern=harness.process_pattern if harness else NO_PROCESS_PATTERN,
+        )
+        if (artifacts_dir / "netlog").is_dir()
+        else None
+    )
+    connections = connection_summaries_from(
+        records, result, trajectory, steps, has_harness=harness is not None
+    )
+    run = run_summary_of(
+        result,
+        trajectory,
+        records,
+        connections,
+        run_options=run_options,
+    )
+    return run, steps, connections
+
+
+def write_trial_summary(
+    run: RunSummary,
+    steps: list[TrajectoryStep],
+    connections: list[ConnectionSummary],
+    out_dir: Path,
+) -> None:
+    """Write `run.json`, `steps.jsonl` and `connections.jsonl` into `out_dir`."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    step_rows = [
+        {"step_id": step.step_id, "ts": step.ts, "tools": step.tools} for step in steps
+    ]
+    (out_dir / "run.json").write_text(
+        json.dumps(without_tokens(asdict(run)), indent=1) + "\n"
+    )
+    (out_dir / "steps.jsonl").write_text(
+        "".join(json.dumps(without_tokens(row)) + "\n" for row in step_rows)
+    )
+    (out_dir / "connections.jsonl").write_text(
+        "".join(json.dumps(without_tokens(asdict(c))) + "\n" for c in connections)
+    )
+
+
+def read_json_object(path: Path) -> dict[str, Any] | None:
+    """Read a JSON file that holds an object, and give None when it is missing or holds something else."""
+    try:
+        value = json.loads(path.read_text())
+    except OSError, ValueError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def harness_of(
+    result: dict[str, Any] | None, config: dict[str, Any] | None
+) -> Harness | None:
+    """Give the harness of the trial's agent, None for an agent that starts no harness process, and raise `UnknownAgentError` when no name is found or the name is in neither table of `agent_harnesses.py`.
+
+    The name is `agent_info.name` of `result.json`, else `agent.name` of the trial's `config.json`, which Harbor writes when the trial starts and so is there when `result.json` is not. A value that is not a string counts as missing.
+    """
+    agent_name = agent_name_from(result, "agent_info") or agent_name_from(
+        config, "agent"
+    )
+    if agent_name is None:
+        raise UnknownAgentError("no agent name in result.json or config.json")
+    return harness_for(agent_name)
+
+
+def agent_name_from(document: dict[str, Any] | None, key: str) -> str | None:
+    """Give the non-empty string at `<key>.name` of a JSON object, and None when there is none."""
+    section = (document or {}).get(key)
+    name = section.get("name") if isinstance(section, dict) else None
+    return name if isinstance(name, str) and name else None
+
+
+def steps_from(
+    trajectory: dict[str, Any] | None, harness: Harness | None
+) -> list[TrajectoryStep]:
+    """Read the steps of the ATIF trajectory, keeping of each tool call its name and the command texts and URL hosts in the arguments that the harness names."""
+    command_arguments = harness.command_arguments if harness else frozenset()
+    url_arguments = harness.url_arguments if harness else frozenset()
+    steps: list[TrajectoryStep] = []
+    for step in (trajectory or {}).get("steps") or []:
+        calls = step.get("tool_calls") or []
+        urls = argument_values_of(calls, url_arguments)
+        steps.append(
+            TrajectoryStep(
+                step_id=step.get("step_id"),
+                ts=timestamp_of(step.get("timestamp")),
+                tools=tuple(call.get("function_name") for call in calls),
+                commands=argument_values_of(calls, command_arguments),
+                url_hosts=frozenset(
+                    host for url in urls if (host := urlsplit(url).hostname)
+                ),
+            )
+        )
+    return steps
+
+
+def argument_values_of(
+    calls: list[dict[str, Any]], tool_arguments: frozenset[HarnessToolArgument]
+) -> tuple[str, ...]:
+    """Give the non-empty values of the named tool arguments in the calls, in the order of the calls and of the arguments within a call."""
+    return tuple(
+        str(value)
+        for call in calls
+        for name, value in (call.get("arguments") or {}).items()
+        if value
+        and HarnessToolArgument(str(call.get("function_name")), name) in tool_arguments
+    )
+
+
+def timestamp_of(text: str | None) -> float | None:
+    """Give the seconds since the epoch of an ISO time, reading a time without a zone as local time."""
+    if not text:
+        return None
+    try:
+        return datetime.fromisoformat(text).timestamp()
+    except ValueError:
+        return None
+
+
+def connection_summaries_from(
+    records: NetworkRecords | None,
+    result: dict[str, Any] | None,
+    trajectory: dict[str, Any] | None,
+    steps: list[TrajectoryStep],
+    *,
+    has_harness: bool,
+) -> list[ConnectionSummary]:
+    if records is None:
+        return []
+    agent_start = agent_start_of(records, result, trajectory, has_harness=has_harness)
+    tool_steps = sorted(
+        (step for step in steps if step.ts is not None and step.tools),
+        key=lambda step: step.ts or 0.0,
+    )
+    return [
+        connection_summary_of(connection, agent_start, tool_steps)
+        for connection in records.connections
+    ]
+
+
+def agent_start_of(
+    records: NetworkRecords,
+    result: dict[str, Any] | None,
+    trajectory: dict[str, Any] | None,
+    *,
+    has_harness: bool,
+) -> float | None:
+    """Give when the harness process started, the earliest start in `connlog.jsonl` of a harness process that connected or is an ancestor of a program that connected.
+
+    The ancestors count since `connlog.so` cannot ride in a static harness such as codex, whose start then shows only in the lines of the programs it starts, e.g. `node` for `npm`. Without a harness start on record but with an agent setup in `result.json` and no trajectory, the setup failed, so every connection counts as setup. This holds only for an agent with a harness, since Harbor writes an agent setup for every agent and `oracle` writes no trajectory.
+    """
+    harness_starts = [
+        connection.harness_proc_start
+        for connection in records.connections
+        if connection.harness_proc_start is not None
+    ]
+    if harness_starts:
+        return min(harness_starts)
+    if has_harness and (result or {}).get("agent_setup") and trajectory is None:
+        return float("inf")
+    return None
+
+
+def connection_summary_of(
+    connection: Connection,
+    agent_start: float | None,
+    tool_steps: list[TrajectoryStep],
+) -> ConnectionSummary:
+    origin = summary_origin_of(connection, agent_start)
+    step: TrajectoryStep | None = None
+    command_match: bool | None = None
+    if origin is Origin.HARNESS:
+        step = fetch_step_for(connection.ts, connection.host, tool_steps)
+    elif origin is not Origin.SETUP:
+        step = candidate_step_for(connection.proc_start or connection.ts, tool_steps)
+        command_match = step_command_match_of(step, connection) if step else None
+    return ConnectionSummary(
+        ts=connection.ts,
+        proto=connection.proto,
+        host=connection.host,
+        host_source=connection.host_source,
+        dns_name_ambiguous=connection.dns_name_ambiguous,
+        dst_ip=connection.dst_ip,
+        dst_port=connection.dst_port,
+        scope=connection.scope,
+        outcome=connection.outcome,
+        bytes_out=connection.bytes_out,
+        bytes_in=connection.bytes_in,
+        records=connection.records,
+        origin=origin,
+        program=os.path.basename(connection.exe) if connection.exe else None,
+        candidate_step_id=step.step_id if step else None,
+        step_command_match=command_match,
+        requests=tuple(
+            request_summary_of(
+                request.method,
+                without_tokens(request.url),
+                request.status,
+                request.resp_bytes,
+            )
+            for request in connection.requests
+        ),
+        proxy_error_kinds=connection.proxy_error_kinds,
+        proxy_passthrough=connection.proxy_passthrough,
+    )
+
+
+def summary_origin_of(connection: Connection, agent_start: float | None) -> Origin:
+    """Give `Origin.SETUP` to a connection of a program that started before the harness did, which no step can own.
+
+    Both start times come from `connlog.jsonl`, since the installer of the harness runs within a second of the time Harbor gives for the agent's start, and Harbor's clock is not the sandbox's.
+    """
+    started = connection.proc_start or connection.ts
+    if agent_start is not None and started < agent_start:
+        return Origin.SETUP
+    return connection.origin
+
+
+def candidate_step_for(
+    time: float, tool_steps: list[TrajectoryStep]
+) -> TrajectoryStep | None:
+    """Give the last step with a tool call at or before `time`, the step that probably started a program begun then.
+
+    A heuristic. A program that a background job or an earlier step started later gets the wrong step, which `step_command_match_of` can show.
+    """
+    candidate = None
+    for step in tool_steps:
+        if step.ts is None or step.ts > time:
+            break
+        candidate = step
+    return candidate
+
+
+def step_command_match_of(step: TrajectoryStep, connection: Connection) -> bool | None:
+    """Tell whether the program or one of its ancestors ran with arguments that are all words of the step's command.
+
+    The harness runs a command through a shell, so the program that connects is the command itself, e.g. `pip download x`, or one that it started, e.g. the `python` that `pip` runs. Words are compared by their last path part, since the shell finds `pip` at `/usr/local/bin/pip`. A command line without arguments shows nothing and is skipped. The `input` of codex's `exec` is code that calls commands, not a shell text, and is split into words the same way.
+    """
+    if not step.commands or connection.argv is None:
+        return None
+    command_words = {
+        word_name_of(word)
+        for command in step.commands
+        for word in SHELL_WORD_SEPARATORS.split(command)
+        if word
+    }
+    command_lines = [connection.argv, *(connection.ancestor_argvs or ())]
+    for command_line in command_lines:
+        arguments = [w for w in SHELL_WORD_SEPARATORS.split(command_line) if w][1:]
+        if arguments and all(word_name_of(a) in command_words for a in arguments):
+            return True
+    return False
+
+
+def word_name_of(word: str) -> str:
+    return PurePosixPath(word).name or word
+
+
+def fetch_step_for(
+    time: float, host: str | None, tool_steps: list[TrajectoryStep]
+) -> TrajectoryStep | None:
+    """Give the last step at or before `time` with a tool call on a URL of this host.
+
+    The harness itself sends what its fetch tool asks for, e.g. `WebFetch`, so the parent chain cannot tie that connection to a step.
+    """
+    candidate = None
+    for step in tool_steps:
+        if step.ts is None or step.ts > time:
+            break
+        if host and host in step.url_hosts:
+            candidate = step
+    return candidate
+
+
+def request_summary_of(
+    method: str | None, url: str | None, status: int | None, resp_bytes: int | None
+) -> RequestSummary:
+    parts = urlsplit(url or "")
+    return RequestSummary(
+        method=method,
+        host=parts.hostname,
+        path=parts.path[:URL_PATH_LENGTH] if url else None,
+        status=status,
+        resp_bytes=resp_bytes,
+    )
+
+
+def run_summary_of(
+    result: dict[str, Any] | None,
+    trajectory: dict[str, Any] | None,
+    records: NetworkRecords | None,
+    connections: list[ConnectionSummary],
+    *,
+    run_options: dict[str, str],
+) -> RunSummary:
+    known = result or {}
+    external = [c for c in connections if c.scope == "external"]
+    return RunSummary(
+        task=known.get("task_name"),
+        trial=known.get("trial_name"),
+        run_options=run_options,
+        reward=((known.get("verifier_result") or {}).get("rewards") or {}).get(
+            "reward"
+        ),
+        exception_type=(known.get("exception_info") or {}).get("exception_type"),
+        started_at=known.get("started_at"),
+        finished_at=known.get("finished_at"),
+        result_readable=result is not None,
+        trajectory_readable=trajectory is not None,
+        has_records={
+            recorder: records is not None and recorder in records.recorders_with_records
+            for recorder in Recorder
+        },
+        recorder_failures=records.recorder_failures if records else (),
+        unjoined_proxy_lines=records.unjoined_proxy_lines if records else None,
+        unclaimed_proxy_flows=records.unclaimed_proxy_flows if records else None,
+        missing_files=records.unread_input.missing_files if records else (),
+        unreadable_lines=dict(records.unread_input.unreadable_lines) if records else {},
+        external_connections_by_origin={
+            origin: sum(1 for c in external if c.origin == origin) for origin in Origin
+        },
+        external_hosts_by_origin={
+            origin: hosts_of([c for c in external if c.origin == origin])
+            for origin in Origin
+        },
+    )
+
+
+def hosts_of(connections: list[ConnectionSummary]) -> dict[str, int]:
+    return dict(
+        Counter(f"{c.host or c.dst_ip}:{c.dst_port}" for c in connections).most_common()
+    )
+
+
+def without_tokens(value: Any) -> Any:
+    """Replace, in every string of a value made of dicts, lists and tuples, the value of each environment variable that `CREDENTIAL_VARIABLE_PATTERN` names and each key that `PROVIDER_KEY_PATTERNS` finds with `[token]`.
+
+    It runs on the rows as they are written, and also on a request's URL before its path is cut to `URL_PATH_LENGTH` characters, since a key cut in two would no longer equal the value. Any model provider can be used, so the variables are found by name rather than listed. A placeholder value such as `dummy` is then replaced wherever that word occurs in a string, which errs on the safe side. Numbers, booleans and keys stay as they are, so a variable set to `1` cannot break a number such as a reward.
+    """
+    if isinstance(value, dict):
+        return {key: without_tokens(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [without_tokens(item) for item in value]
+    if not isinstance(value, str):
+        return value
+    for credential in credential_values_of(os.environ):
+        value = value.replace(credential, "[token]")
+    for pattern in PROVIDER_KEY_PATTERNS.values():
+        value = pattern.sub("[token]", value)
+    return value
+
+
+def credential_values_of(environment: Mapping[str, str]) -> list[str]:
+    """Give the non-empty values of the variables that `CREDENTIAL_VARIABLE_PATTERN` names, without surrounding white space and longest first, so that a value inside a longer one does not leave the rest of the longer one."""
+    values = {
+        value.strip()
+        for name, value in environment.items()
+        if CREDENTIAL_VARIABLE_PATTERN.search(name) and value.strip()
+    }
+    return sorted(values, key=len, reverse=True)
+
+
+if __name__ == "__main__":
+    main()

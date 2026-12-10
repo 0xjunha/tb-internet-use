@@ -1,0 +1,86 @@
+# Adds the recording proxy on top of netlog.yaml (pass both files). It makes
+# HTTPS readable, with the URL, status and size of each response.
+# When no phase restricts the network, add netlog-main-network.yaml and
+# proxy-main-network.yaml.
+services:
+  mitm-init:
+    image: tb-netlog-proxy:dev
+    command: ["init"]
+    network_mode: none
+    volumes:
+      - mitm-conf:/mitm-conf
+      - mitm-ca:/mitm-ca
+      - mitm-out:/mitm-out
+  main:
+    depends_on:
+      mitm-init:
+        condition: service_completed_successfully
+    # Programs that do not read the system store below, pointed at the bundle
+    # that also holds the proxy's CA. Each was tested to need its variable,
+    # except CARGO_HTTP_CAINFO, which is kept untested.
+    environment:
+      # OpenSSL programs, e.g. curl and python, in an image without a store.
+      SSL_CERT_FILE: /opt/netlog-ca/ca-bundle.crt
+      # requests, and also pip 23 and botocore (pip 25 reads the system store).
+      REQUESTS_CA_BUNDLE: /opt/netlog-ca/ca-bundle.crt
+      # git (GnuTLS) in an image without a store.
+      GIT_SSL_CAINFO: /opt/netlog-ca/ca-bundle.crt
+      # Node.js keeps its own list and adds the certificates of this file.
+      NODE_EXTRA_CA_CERTS: /opt/netlog-ca/proxy-ca.crt
+      CARGO_HTTP_CAINFO: /opt/netlog-ca/ca-bundle.crt
+    volumes:
+      - mitm-ca:/opt/netlog-ca:ro
+      # System trust store of Debian/Ubuntu images. `update-ca-certificates`
+      # adds every certificate of this folder when it rebuilds the store.
+      - type: volume
+        source: mitm-ca
+        target: /usr/local/share/ca-certificates/netlog-proxy.crt
+        read_only: true
+        volume:
+          subpath: proxy-ca.crt
+    # A store that the image already holds gets the proxy's CA appended. The
+    # store stays an ordinary file, since `apt-get install ca-certificates`
+    # replaces it and fails when it is a mount.
+    post_start:
+      - command: ["sh", "-c", "[ ! -f /etc/ssl/certs/ca-certificates.crt ] || cat /opt/netlog-ca/proxy-ca.crt >> /etc/ssl/certs/ca-certificates.crt"]
+        user: root
+  mitm:
+    image: tb-netlog-proxy:dev
+    # While the rules of mitm-rules stand, the task's HTTP and HTTPS reach the
+    # internet only through this proxy, so it is started again whenever it
+    # stops. mitmdump exits with status 0 on SIGTERM, so `on-failure` would
+    # leave it stopped.
+    restart: always
+    volumes:
+      - mitm-conf:/mitm-conf
+      - mitm-out:/mitm-out
+    healthcheck:
+      test: ["CMD", "/opt/netlog-mitm/entrypoint.sh", "check"]
+      # A check every second while mitmdump starts, for at most 30 s. Each check
+      # is a connection that Zeek on lo records, so afterwards, when only
+      # `docker ps` shows the health, there is one every five minutes.
+      start_period: 30s
+      start_interval: 1s
+      interval: 5m
+      timeout: 3s
+      retries: 1
+    depends_on:
+      mitm-init:
+        condition: service_completed_successfully
+  mitm-rules:
+    image: tb-netlog-proxy:dev
+    command: ["rules"]
+    cap_add: [NET_ADMIN]
+    depends_on:
+      mitm:
+        condition: service_healthy
+  netlog:
+    volumes:
+      - mitm-out:/netlog/mitm
+    depends_on:
+      mitm-rules:
+        condition: service_completed_successfully
+volumes:
+  mitm-conf: {}
+  mitm-ca: {}
+  mitm-out: {}

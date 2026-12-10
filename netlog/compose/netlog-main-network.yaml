@@ -1,0 +1,7 @@
+# Pass after netlog.yaml when no phase restricts the network (local Docker with
+# a public network, and Modal). The task container then has its own network
+# namespace, which Zeek must share to see its traffic. `network_mode` also
+# makes netlog start after main.
+services:
+  netlog:
+    network_mode: "service:main"

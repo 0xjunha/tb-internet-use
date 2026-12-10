@@ -28,7 +28,9 @@ dev = [
 ]
 
 [tool.pyright]
-include = ["src", "tests", "scripts", "analysis"]
+include = ["src", "tests", "scripts", "analysis", "netlog"]
+# `netlog/proxy` runs inside the mitmproxy image, whose packages are not installed here.
+exclude = ["netlog/proxy"]
 venvPath = "."
 venv = ".venv"
 typeCheckingMode = "standard"
