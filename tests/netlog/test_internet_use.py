@@ -30,7 +30,7 @@ def connection(**changes: Any) -> Any:
         dst_ip="151.101.0.223",
         dst_port=443,
         scope="external",
-        outcome="connected",
+        result="connected",
         bytes_out=100,
         bytes_in=2048,
         records="both",
@@ -78,7 +78,7 @@ def test_connections_with_the_same_key_share_a_row_and_other_scopes_are_left_out
     """Only external connections reach the internet, so a loopback connection must not raise the count."""
     connections = [
         connection(ts=1.0),
-        connection(ts=2.0, outcome="refused", bytes_out=50),
+        connection(ts=2.0, result="refused", bytes_out=50),
         connection(ts=3.0, scope="loopback", dst_ip="127.0.0.1"),
     ]
 
@@ -108,13 +108,13 @@ def test_one_host_named_by_two_sources_gives_two_rows_that_split_the_counts():
     connections = [
         connection(ts=1.0, bytes_out=100),
         connection(ts=2.0, host_source="process-lookup-guess", bytes_out=1000),
-        connection(ts=3.0, outcome="refused", bytes_out=50),
+        connection(ts=3.0, result="refused", bytes_out=50),
     ]
 
     rows = table_of(connections)
 
     assert [
-        (row["host"], row["host_source"], row["connections"], row["outcome"])
+        (row["host"], row["host_source"], row["connections"], row["result"])
         for row in rows
     ] == [
         ("pypi.org", "tls-sni", "2", "connected×1 refused×1"),
@@ -129,18 +129,18 @@ def test_a_row_without_a_host_name_shows_the_address_and_no_host_source():
     assert (row["host"], row["host_source"]) == ("151.101.0.223", "-")
 
 
-def test_a_row_counts_mixed_outcomes_and_statuses_the_most_frequent_first():
+def test_a_row_counts_mixed_results_and_statuses_the_most_frequent_first():
     """Values of the same count keep the order in which they were first seen."""
     connections = [
         connection(ts=1.0, requests=(request(status=404),)),
-        connection(ts=2.0, outcome="reset_without_reply"),
-        connection(ts=3.0, outcome="reset_without_reply"),
+        connection(ts=2.0, result="reset_without_reply"),
+        connection(ts=3.0, result="reset_without_reply"),
         connection(ts=4.0, requests=(request(status=200), request(status=None))),
     ]
 
     (row,) = table_of(connections)
 
-    assert row["outcome"] == "connected×2 reset_without_reply×2"
+    assert row["result"] == "connected×2 reset_without_reply×2"
     assert (row["requests"], row["status"]) == ("3", "404×1 200×1 ?×1")
 
 

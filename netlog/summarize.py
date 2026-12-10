@@ -6,8 +6,8 @@
 |---|---|---|---|
 | `run.json` | The trial | Task, trial, the `--run-option` pairs, reward, exception type, times, which recorders left records, which failed, what input could not be read, mitmproxy's lines and flows that joined no connection, counts and hosts of external connections by origin | Exception message, the harness's error text, the trajectory |
 | `steps.jsonl` | A step of the trajectory | Step id, time, tool names | Arguments of the tool calls, model text |
-| `connections.jsonl` | A connection attempt | Host, port, program name, origin, outcome, bytes, the candidate step, and the method, host, first 80 characters of the path, status and size of each request | Command lines, query strings, bodies, mitmproxy's error text |
-| `internet_use.tsv` | A group of external connections with the same origin, candidate step, program, host, host source and port, made by `internet_use.py` | Counts of connections, outcomes, requests and statuses, bytes, and up to three paths | What `connections.jsonl` leaves out, and the time, protocol and address of each connection |
+| `connections.jsonl` | A connection attempt | Host, port, program name, origin, result, bytes, the candidate step, and the method, host, first 80 characters of the path, status and size of each request | Command lines, query strings, bodies, mitmproxy's error text |
+| `internet_use.tsv` | A group of external connections with the same origin, candidate step, program, host, host source and port, made by `internet_use.py` | Counts of connections, results, requests and statuses, bytes, and up to three paths | What `connections.jsonl` leaves out, and the time, protocol and address of each connection |
 
 A URL path can still hold words of a task, e.g. the name of a package the task asked for. Credentials of the model providers are replaced in every file as a last guard.
 
@@ -95,7 +95,7 @@ class ConnectionSummary:
     dst_ip: str
     dst_port: int | None
     scope: str
-    outcome: str
+    result: str
     bytes_out: int | None
     bytes_in: int | None
     records: str
@@ -386,7 +386,7 @@ def connection_summary_of(
         dst_ip=connection.dst_ip,
         dst_port=connection.dst_port,
         scope=connection.scope,
-        outcome=connection.outcome,
+        result=connection.result,
         bytes_out=connection.bytes_out,
         bytes_in=connection.bytes_in,
         records=connection.records,

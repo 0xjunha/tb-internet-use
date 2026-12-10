@@ -26,7 +26,7 @@ INTERNET_USE_COLUMNS = (
     "host_source",
     "port",
     "connections",
-    "outcome",
+    "result",
     "requests",
     "status",
     "sent",
@@ -67,8 +67,8 @@ class InternetUseRow:
     host_source: str | None
     port: int | None
     connection_count: int
-    # Each outcome with its number of connections, the most frequent first.
-    outcome_counts: tuple[tuple[str, int], ...]
+    # Each result with its number of connections, the most frequent first.
+    result_counts: tuple[tuple[str, int], ...]
     # The requests that mitmproxy read on the connections. None when the trial has no mitmproxy records, since 0 would claim that a proxy saw no request.
     request_count: int | None
     # Each response status with its number of requests, the most frequent first.
@@ -92,7 +92,7 @@ def internet_use_rows_from(
 ) -> list[InternetUseRow]:
     """Group the external connections into rows in the order of each row's first connection.
 
-    The key holds only values that the table shows, so a row can mix protocols, e.g. TCP and UDP to port 443, which shows in `outcome`. Credentials are replaced after grouping, so two rows can look the same when their hosts differ only inside a credential.
+    The key holds only values that the table shows, so a row can mix protocols, e.g. TCP and UDP to port 443, which shows in `result`. Credentials are replaced after grouping, so two rows can look the same when their hosts differ only inside a credential.
     """
     tools_by_step_id = {step.step_id: step.tools for step in steps}
     connections_by_key: dict[InternetUseRowKey, list[ConnectionSummary]] = {}
@@ -136,7 +136,7 @@ def internet_use_row_of(
         host_source=first.host_source,
         port=first.dst_port,
         connection_count=len(connections),
-        outcome_counts=tuple(Counter(c.outcome for c in connections).most_common()),
+        result_counts=tuple(Counter(c.result for c in connections).most_common()),
         request_count=len(requests) if has_proxy_record else None,
         status_counts=tuple(Counter(r.status for r in requests).most_common()),
         bytes_out=tuple(c.bytes_out for c in connections),
@@ -167,7 +167,7 @@ def cells_of(row: InternetUseRow) -> tuple[str, ...]:
         cell_text_of(row.host_source),
         cell_text_of(row.port),
         str(row.connection_count),
-        counts_text_of(row.outcome_counts),
+        counts_text_of(row.result_counts),
         cell_text_of(row.request_count),
         counts_text_of(row.status_counts),
         byte_total_text_of(row.bytes_out),

@@ -584,7 +584,7 @@ def test_the_written_files_hold_no_part_of_a_credential(
         dst_ip=TOOL_IP,
         dst_port=443,
         scope=netrecord.Scope.EXTERNAL,
-        outcome=netrecord.Outcome.CONNECTED,
+        result=netrecord.ConnectionResult.CONNECTED,
         records=netrecord.ConnectionRecords.BOTH,
         origin=netrecord.Origin.TOOL,
         requests=requests,

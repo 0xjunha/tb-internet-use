@@ -150,9 +150,9 @@ def flow(**fields: Any) -> Any:
     return netrecord.ZeekFlow(**(defaults | fields))
 
 
-# ---- Outcome ----
+# ---- ConnectionResult ----
 
-OUTCOME_CASES = [
+CONNECTION_RESULT_CASES = [
     ({"conn_state": "SF"}, "connected"),
     ({"conn_state": "RSTO"}, "connected"),
     ({"conn_state": "RSTR", "orig_bytes": 300, "resp_bytes": 900}, "connected"),
@@ -175,11 +175,11 @@ OUTCOME_CASES = [
 ]
 
 
-@pytest.mark.parametrize(("fields", "expected"), OUTCOME_CASES)
-def test_outcome_of_a_flow_follows_zeek_state_and_is_unknown_where_the_state_does_not_tell(
+@pytest.mark.parametrize(("fields", "expected"), CONNECTION_RESULT_CASES)
+def test_connection_result_of_a_flow_follows_zeek_state_and_is_unknown_where_the_state_does_not_tell(
     fields: dict[str, Any], expected: str
 ):
-    assert netrecord.outcome_from_flow(flow(**fields)) == expected
+    assert netrecord.connection_result_from_flow(flow(**fields)) == expected
 
 
 def test_a_flow_only_in_conn_open_log_without_a_reply_is_no_answer_and_keeps_its_state(
@@ -195,7 +195,7 @@ def test_a_flow_only_in_conn_open_log_without_a_reply_is_no_answer_and_keeps_its
     )
 
     (connection,) = records.connections
-    assert (connection.outcome, connection.zeek_progress_state) == ("no_answer", "1/0")
+    assert (connection.result, connection.zeek_progress_state) == ("no_answer", "1/0")
     assert (connection.bytes_out, connection.bytes_in) == (0, 0)
 
 
@@ -207,7 +207,7 @@ def test_a_flow_only_in_conn_open_log_without_progress_has_unknown_bytes(
     records = merged(tmp_path, zeek={"eth0": {"conn_open.log": [opened]}})
 
     (connection,) = records.connections
-    assert (connection.outcome, connection.bytes_out, connection.bytes_in) == (
+    assert (connection.result, connection.bytes_out, connection.bytes_in) == (
         "unknown",
         None,
         None,
@@ -248,7 +248,7 @@ def test_a_blocking_connect_that_never_returned_matches_its_flow_by_destination_
     records = merged(tmp_path, zeek={"eth0": {"conn.log": [syn]}}, connlog=[start])
 
     (connection,) = records.connections
-    assert (connection.records, connection.outcome) == ("both", "no_answer")
+    assert (connection.records, connection.result) == ("both", "no_answer")
 
 
 def test_connects_of_one_program_from_one_port_at_two_times_each_match_their_flow(
@@ -293,7 +293,7 @@ def test_a_tcp_connect_without_a_flow_is_a_process_only_connection(tmp_path: Pat
     records = merged(tmp_path, zeek={"eth0": {"conn.log": []}}, connlog=[call])
 
     (connection,) = records.connections
-    assert (connection.records, connection.outcome) == (
+    assert (connection.records, connection.result) == (
         "process-only",
         "rejected_locally",
     )
@@ -509,7 +509,7 @@ def test_the_two_loopback_halves_proxy_lines_and_upstream_flow_make_one_connecti
     )
 
     (connection,) = records.connections
-    assert connection.outcome == "connected"
+    assert connection.result == "connected"
     assert (connection.bytes_out, connection.bytes_in) == (700, 9000)
     assert [r.url for r in connection.requests] == ["https://example.org/a"]
     assert connection.records == "both"
@@ -571,7 +571,7 @@ def test_a_source_port_changed_by_the_redirect_is_paired_by_start_time(
     )
 
     (connection,) = records.connections
-    assert (connection.outcome, connection.proxy_error_kinds) == (
+    assert (connection.result, connection.proxy_error_kinds) == (
         "proxy_tls_failed",
         ("tls_failed_client",),
     )
@@ -586,7 +586,7 @@ def test_a_flow_to_the_container_itself_on_lo_is_not_taken_for_a_redirect(
     records = merged(tmp_path, zeek={"lo": {"conn.log": [to_itself, to_proxy]}})
 
     (connection,) = records.connections
-    assert (connection.dst_port, connection.outcome) == (8080, "connected")
+    assert (connection.dst_port, connection.result) == (8080, "connected")
 
 
 # ---- Harbor's egress proxy ----
@@ -615,7 +615,7 @@ def test_a_connection_through_harbor_egress_proxy_is_blocked_when_nothing_leaves
     )
 
     (connection,) = records.connections
-    assert connection.outcome == expected
+    assert connection.result == expected
 
 
 # ---- Host ----
@@ -670,7 +670,7 @@ def test_an_icmp_flow_stays_a_flow_only_connection_without_a_port(tmp_path: Path
     records = merged(tmp_path, zeek={"eth0": {"conn.log": [icmp]}}, connlog=[])
 
     (connection,) = records.connections
-    assert (connection.records, connection.dst_port, connection.outcome) == (
+    assert (connection.records, connection.dst_port, connection.result) == (
         "flow-only",
         None,
         "answered",
@@ -913,7 +913,7 @@ def test_a_flow_to_the_proxy_only_in_conn_open_log_still_joins_its_connection(
     )
 
     (connection,) = records.connections
-    assert (connection.outcome, connection.bytes_out) == ("proxy_tls_failed", None)
+    assert (connection.result, connection.bytes_out) == ("proxy_tls_failed", None)
 
 
 def test_a_proxy_line_without_a_connection_and_the_flow_it_opened_are_counted_not_kept(
@@ -999,7 +999,7 @@ def test_a_connection_with_several_upstream_flows_is_connected_when_any_connecte
     )
 
     (connection,) = records.connections
-    assert (connection.outcome, connection.zeek_conn_state) == ("connected", "SF")
+    assert (connection.result, connection.zeek_conn_state) == ("connected", "SF")
 
 
 # ---- Process records ----
@@ -1014,7 +1014,7 @@ def test_a_connect_that_returned_at_once_does_not_take_the_start_of_another_thre
 
     records = merged(tmp_path, zeek={"eth0": {}}, connlog=[start, refused])
 
-    assert sorted((c.ts, c.outcome) for c in records.connections) == [
+    assert sorted((c.ts, c.result) for c in records.connections) == [
         (10.0, "no_flow_seen"),
         (11.99, "rejected_locally"),
     ]

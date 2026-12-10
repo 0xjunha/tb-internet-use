@@ -72,7 +72,7 @@ class LocalProxy(Enum):
     HARBOR_EGRESS = ("127.0.0.1", 12345)
 
 
-class Outcome(StrEnum):
+class ConnectionResult(StrEnum):
     """Results of a connection attempt as far as the records show, written to `connections.jsonl`."""
 
     # The handshake completed.
@@ -100,18 +100,18 @@ class Outcome(StrEnum):
     UNKNOWN = "unknown"
 
 
-# Outcomes of the `conn_state` values of a TCP flow in Zeek's `conn.log`. A state not here, e.g. `OTH` or `SHR`, means that Zeek did not see the start of the flow, so the outcome is unknown.
-OUTCOME_OF_TCP_CONN_STATE = {
-    "SF": Outcome.CONNECTED,
-    "S1": Outcome.CONNECTED,
-    "S2": Outcome.CONNECTED,
-    "S3": Outcome.CONNECTED,
-    "RSTO": Outcome.CONNECTED,
-    "RSTR": Outcome.CONNECTED,
-    "REJ": Outcome.REFUSED,
-    "S0": Outcome.NO_ANSWER,
-    "SH": Outcome.NO_ANSWER,
-    "RSTOS0": Outcome.NO_ANSWER,
+# Results of the `conn_state` values of a TCP flow in Zeek's `conn.log`. A state not here, e.g. `OTH` or `SHR`, means that Zeek did not see the start of the flow, so the result is unknown.
+CONNECTION_RESULT_OF_TCP_CONN_STATE = {
+    "SF": ConnectionResult.CONNECTED,
+    "S1": ConnectionResult.CONNECTED,
+    "S2": ConnectionResult.CONNECTED,
+    "S3": ConnectionResult.CONNECTED,
+    "RSTO": ConnectionResult.CONNECTED,
+    "RSTR": ConnectionResult.CONNECTED,
+    "REJ": ConnectionResult.REFUSED,
+    "S0": ConnectionResult.NO_ANSWER,
+    "SH": ConnectionResult.NO_ANSWER,
+    "RSTOS0": ConnectionResult.NO_ANSWER,
 }
 # Zeek's TCP endpoint states in `conn_progress.log`, see `TCP_SYN_SENT` and the others in Zeek's `init-bare.zeek`.
 TCP_INACTIVE, TCP_SYN_SENT, TCP_ESTABLISHED, TCP_CLOSED = "0", "1", "4", "5"
@@ -386,7 +386,7 @@ class ProcessTree:
 
 @dataclass(frozen=True)
 class Connection:
-    """A connection attempt with its destination, outcome and sender, one line of `connections.jsonl`."""
+    """A connection attempt with its destination, result and sender, one line of `connections.jsonl`."""
 
     ts: float
     proto: str
@@ -394,14 +394,14 @@ class Connection:
     # None for ICMP, whose type and code Zeek writes in the port fields.
     dst_port: int | None
     scope: Scope
-    outcome: Outcome
+    result: ConnectionResult
     records: ConnectionRecords
     origin: Origin
     host: str | None = None
     host_source: HostSource | None = None
     # Several names answered with the address in `dns.log`, so the name may be the wrong one.
     dns_name_ambiguous: bool = False
-    # The Zeek state behind the outcome, from the flow that decided it.
+    # The Zeek state behind the result, from the flow that decided it.
     zeek_conn_state: str | None = None
     zeek_progress_state: str | None = None
     # None where Zeek gave no count or saw no flow.
@@ -1645,7 +1645,7 @@ def connection_from(
     process_host: str | None,
 ) -> Connection:
     flow = attempt.flow
-    outcome, deciding_flow = outcome_of(attempt)
+    result, deciding_flow = connection_result_of(attempt)
     host, host_source, dns_name_ambiguous = host_of(
         attempt, zeek_names_by_ip, process_host
     )
@@ -1656,7 +1656,7 @@ def connection_from(
         dst_ip=flow.resp_ip,
         dst_port=None if flow.proto == "icmp" else flow.resp_port,
         scope=scope_of(flow.resp_ip),
-        outcome=outcome,
+        result=result,
         records=ConnectionRecords.FLOW_ONLY
         if event is None
         else ConnectionRecords.BOTH,
@@ -1699,9 +1699,9 @@ def connection_from_unmatched_event(
         dst_ip=event.dst_ip,
         dst_port=event.dst_port,
         scope=scope_of(event.dst_ip),
-        outcome=Outcome.REJECTED_LOCALLY
+        result=ConnectionResult.REJECTED_LOCALLY
         if failed_before_sending
-        else Outcome.NO_FLOW_SEEN,
+        else ConnectionResult.NO_FLOW_SEEN,
         records=ConnectionRecords.PROCESS_ONLY,
         origin=origin_of(event, tree),
         host=process_host,
@@ -1714,48 +1714,63 @@ def connection_from_unmatched_event(
     )
 
 
-def outcome_of(attempt: Attempt) -> tuple[Outcome, ZeekFlow | None]:
-    """Decide the outcome of an attempt, and give the flow that decided it.
+def connection_result_of(attempt: Attempt) -> tuple[ConnectionResult, ZeekFlow | None]:
+    """Decide the result of an attempt, and give the flow that decided it.
 
     The flows that left the container decide, i.e. the proxy's upstream flows for a connection that a proxy took over, and the connection counts as connected when any of them did. A connection that reached Harbor's egress proxy with nothing leaving the container was blocked.
     """
     if attempt.upstream_flows:
-        outcomes = [(outcome_from_flow(flow), flow) for flow in attempt.upstream_flows]
+        results = [
+            (connection_result_from_flow(flow), flow) for flow in attempt.upstream_flows
+        ]
         return next(
-            (pair for pair in outcomes if pair[0] is Outcome.CONNECTED), outcomes[0]
+            (pair for pair in results if pair[0] is ConnectionResult.CONNECTED),
+            results[0],
         )
     if attempt.proxy is LocalProxy.HARBOR_EGRESS or attempt.egress_legs:
-        return Outcome.BLOCKED, None
+        return ConnectionResult.BLOCKED, None
     if attempt.proxy is not None:
         tls_failed = any(
             line.kind is ProxyLineKind.TLS_FAILED_CLIENT for line in attempt.proxy_lines
         )
-        return (Outcome.PROXY_TLS_FAILED if tls_failed else Outcome.NO_UPSTREAM), None
-    return outcome_from_flow(attempt.flow), attempt.flow
+        return (
+            ConnectionResult.PROXY_TLS_FAILED
+            if tls_failed
+            else ConnectionResult.NO_UPSTREAM
+        ), None
+    return connection_result_from_flow(attempt.flow), attempt.flow
 
 
-def outcome_from_flow(flow: ZeekFlow) -> Outcome:
+def connection_result_from_flow(flow: ZeekFlow) -> ConnectionResult:
     if flow.proto != "tcp":
         if flow.resp_bytes is None and flow.resp_pkts is None:
-            return Outcome.UNKNOWN
-        return Outcome.ANSWERED if flow.resp_bytes or flow.resp_pkts else Outcome.SENT
+            return ConnectionResult.UNKNOWN
+        return (
+            ConnectionResult.ANSWERED
+            if flow.resp_bytes or flow.resp_pkts
+            else ConnectionResult.SENT
+        )
     if flow.conn_state is None:
-        return outcome_from_progress_state(flow.progress_state)
+        return connection_result_from_progress_state(flow.progress_state)
     if flow.conn_state == "RSTR" and flow.orig_bytes and not flow.resp_bytes:
-        return Outcome.RESET_WITHOUT_REPLY
-    return OUTCOME_OF_TCP_CONN_STATE.get(flow.conn_state, Outcome.UNKNOWN)
+        return ConnectionResult.RESET_WITHOUT_REPLY
+    return CONNECTION_RESULT_OF_TCP_CONN_STATE.get(
+        flow.conn_state, ConnectionResult.UNKNOWN
+    )
 
 
-def outcome_from_progress_state(progress_state: str | None) -> Outcome:
-    """Decide the outcome of a TCP flow that was still tracked when the trial ended, from the endpoint states of its last progress line."""
+def connection_result_from_progress_state(
+    progress_state: str | None,
+) -> ConnectionResult:
+    """Decide the result of a TCP flow that was still tracked when the trial ended, from the endpoint states of its last progress line."""
     if progress_state is None:
-        return Outcome.UNKNOWN
+        return ConnectionResult.UNKNOWN
     originator, _, responder = progress_state.partition("/")
     if (originator, responder) == (TCP_SYN_SENT, TCP_INACTIVE):
-        return Outcome.NO_ANSWER
+        return ConnectionResult.NO_ANSWER
     if {originator, responder} <= {TCP_ESTABLISHED, TCP_CLOSED}:
-        return Outcome.CONNECTED
-    return Outcome.UNKNOWN
+        return ConnectionResult.CONNECTED
+    return ConnectionResult.UNKNOWN
 
 
 def bytes_of(attempt: Attempt) -> tuple[int | None, int | None]:
