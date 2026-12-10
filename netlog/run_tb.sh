@@ -19,7 +19,10 @@
 #   LABEL=<word>                        appended to the arm in the run folder, e.g. proxy-note
 #   AGENT_NETWORK=allowlist             while the agent runs, only the model provider's host
 #                                       is reachable. Setup and the verifier keep the task's
-#                                       own network.
+#                                       own network. The hosts are passed to Harbor with
+#                                       --allow-agent-host and recorded in run.json.
+#   AGENT_NETWORK_ALLOWED_HOSTS=<file>  hosts also reachable under AGENT_NETWORK=allowlist,
+#                                       one per line, e.g. pypi.org, with # comments
 #   INSTRUCTION_NOTE=<file>             text added to the end of the task's instruction
 #   MAX_CONCURRENT_TASKS=4              tasks that run at once
 #   WORK=<repo>/netlog-runs             where the clone, notes and runs go (ignored by git)
@@ -56,6 +59,11 @@ ENV_TYPE="${ENV_TYPE:-modal}"
 AGENT_HOURS="${AGENT_HOURS:-1}"
 LABEL="${LABEL:-}"
 AGENT_NETWORK="${AGENT_NETWORK:-}"
+AGENT_NETWORK_ALLOWED_HOSTS="${AGENT_NETWORK_ALLOWED_HOSTS:-}"
+# The hosts the agent may reach under AGENT_NETWORK=allowlist, i.e. the model
+# provider's host and the hosts of the file AGENT_NETWORK_ALLOWED_HOSTS, set once by
+# validate_options so that an edit of the file during the run changes no task.
+ALLOWED_HOSTS=()
 INSTRUCTION_NOTE="${INSTRUCTION_NOTE:-}"
 MAX_CONCURRENT_TASKS="${MAX_CONCURRENT_TASKS:-4}"
 WORK="${WORK:-$REPO/netlog-runs}"
@@ -109,6 +117,27 @@ validate_options() {
   done
   command -v uv >/dev/null || die "uv not found"
   command -v harbor >/dev/null || die "harbor not found"
+  if [ -n "$AGENT_NETWORK_ALLOWED_HOSTS" ]; then
+    [ "$AGENT_NETWORK" = allowlist ] || die "AGENT_NETWORK_ALLOWED_HOSTS needs AGENT_NETWORK=allowlist"
+    [ -f "$AGENT_NETWORK_ALLOWED_HOSTS" ] && [ -r "$AGENT_NETWORK_ALLOWED_HOSTS" ] \
+      || die "AGENT_NETWORK_ALLOWED_HOSTS is not a readable file: $AGENT_NETWORK_ALLOWED_HOSTS"
+    AGENT_NETWORK_ALLOWED_HOSTS="$(cd "$(dirname "$AGENT_NETWORK_ALLOWED_HOSTS")" && pwd)/$(basename "$AGENT_NETWORK_ALLOWED_HOSTS")"
+  fi
+  if [ "$AGENT_NETWORK" = allowlist ]; then
+    # run_tb.sh runs Claude Code with a subscription token, which reaches Anthropic
+    # whatever provider the model name gives.
+    [ "$AGENT" != claude-code ] || [[ "$MODEL" == anthropic/* ]] \
+      || die "AGENT_NETWORK=allowlist with AGENT=claude-code needs an anthropic/ model, got: $MODEL"
+    local -a allowed_hosts_arguments=()
+    if [ "$AGENT" != oracle ]; then allowed_hosts_arguments+=(--model "$MODEL"); fi
+    if [ -n "$AGENT_NETWORK_ALLOWED_HOSTS" ]; then
+      allowed_hosts_arguments+=(--hosts-file "$AGENT_NETWORK_ALLOWED_HOSTS")
+    fi
+    local allowed_hosts_text
+    allowed_hosts_text="$("${PYTHON[@]}" "$HERE/set_agent_network_policy.py" allowed-hosts "${allowed_hosts_arguments[@]}")" \
+      || die "could not decide the hosts of AGENT_NETWORK=allowlist, see the line above"
+    if [ -n "$allowed_hosts_text" ]; then mapfile -t ALLOWED_HOSTS <<< "$allowed_hosts_text"; fi
+  fi
   if [ "$AGENT" = claude-code ]; then
     [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] || die "CLAUDE_CODE_OAUTH_TOKEN is not set (run: claude setup-token)"
     # Use the subscription even if an API key is also set on this machine.
@@ -141,10 +170,16 @@ fetch_task_repository() {
   if [ -d "$TB/tasks" ]; then rm -rf "$clone"; else mv "$clone" "$TB"; fi
 }
 
+# Check that each task exists and, under AGENT_NETWORK, that its agent phase gets
+# no hosts beyond the ones run_tb.sh passes and records.
 check_tasks_exist() {
   local task
   for task in "$@"; do
     [ -f "$TB/tasks/$task/task.toml" ] || die "no such task in $TB/tasks: $task"
+    if [ -n "$AGENT_NETWORK" ]; then
+      "${PYTHON[@]}" "$HERE/set_agent_network_policy.py" check "$TB/tasks/$task/task.toml" \
+        || die "AGENT_NETWORK cannot be applied to $task, see the line above"
+    fi
   done
 }
 
@@ -210,6 +245,9 @@ run_task() {
   local -a agent_options=(-a "$AGENT")
   local model=""
   if [ "$AGENT" != oracle ]; then model="$MODEL"; agent_options+=(-m "$model"); fi
+  # Hosts given this way replace Harbor's own guess of the model provider's host.
+  local allowed_host
+  for allowed_host in "${ALLOWED_HOSTS[@]}"; do agent_options+=(--allow-agent-host "$allowed_host"); done
 
   echo "[$(date +%H:%M:%S)] start  $run_id"
   local harbor_status=0
@@ -226,7 +264,9 @@ run_task() {
   local -a run_options=(
     "run_id=$run_id" "arm=$ARM" "label=$LABEL" "agent=$AGENT" "model=$model"
     "env_type=$ENV_TYPE" "agent_hours=$AGENT_HOURS" "agent_timeout_multiplier=$multiplier"
-    "agent_network=$AGENT_NETWORK" "instruction_note=${INSTRUCTION_NOTE##*/}"
+    "agent_network=$AGENT_NETWORK" "agent_network_allowed_hosts_file=${AGENT_NETWORK_ALLOWED_HOSTS##*/}"
+    "agent_network_allowlist=$(IFS=,; echo "${ALLOWED_HOSTS[*]}")"
+    "instruction_note=${INSTRUCTION_NOTE##*/}"
     "harbor_exit_status=$harbor_status"
   )
   local -a summary_arguments=() run_option
@@ -237,17 +277,16 @@ run_task() {
   touch "$succeeded_dir/$task"
 }
 
-# Copy a task and apply AGENT_NETWORK and INSTRUCTION_NOTE to the copy. On
+# Copy a task and apply AGENT_NETWORK, AGENT_NETWORK_ALLOWED_HOSTS and
+# INSTRUCTION_NOTE to the copy. On
 # Modal the recorder sources go along, since the build- files build the images
 # from /harbor/environment/_netlog, where Harbor uploads <task>/environment.
 copy_task() {
   local source_dir="$1" task_dir="$2"
   cp -R "$source_dir" "$task_dir"
   if [ -n "$AGENT_NETWORK" ]; then
-    # Harbor adds the model provider's host to an empty allowlist.
-    awk -v mode="$AGENT_NETWORK" -f "$HERE/set_agent_network_mode.awk" "$task_dir/task.toml" \
-      > "$task_dir/task.toml.new" || { echo "no [agent] table in $task_dir/task.toml" >&2; return 1; }
-    mv "$task_dir/task.toml.new" "$task_dir/task.toml"
+    # The hosts go to Harbor with --allow-agent-host, see run_task.
+    "${PYTHON[@]}" "$HERE/set_agent_network_policy.py" set "$task_dir/task.toml" "$AGENT_NETWORK"
   fi
   if [ -n "$INSTRUCTION_NOTE" ]; then
     { echo; cat "$INSTRUCTION_NOTE"; } >> "$task_dir/instruction.md"

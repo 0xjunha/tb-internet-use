@@ -31,6 +31,7 @@ def connection(**changes: Any) -> Any:
         dst_port=443,
         scope="external",
         result="connected",
+        host_allowed=None,
         bytes_out=100,
         bytes_in=2048,
         records="both",
@@ -189,6 +190,26 @@ def test_step_matches_command_tells_agreement_and_marks_connections_without_a_ma
     (row,) = table_of(connections)
 
     assert row["step_matches_command"] == expected
+
+
+@pytest.mark.parametrize(
+    ("host_allowed", "expected"), [(True, "yes"), (False, "no"), (None, "-")]
+)
+def test_host_allowed_is_yes_no_or_a_dash_where_the_question_does_not_apply(
+    host_allowed: bool | None, expected: str
+):
+    (row,) = table_of([connection(host_allowed=host_allowed)])
+
+    assert row["host_allowed"] == expected
+
+
+def test_connections_before_and_after_the_agent_phase_end_get_their_own_rows():
+    """`host_allowed` turns null for a connection that began after the agent phase, so one row would mix `no` with null."""
+    rows = table_of(
+        [connection(ts=1.0, host_allowed=False), connection(ts=2.0, host_allowed=None)]
+    )
+
+    assert [row["host_allowed"] for row in rows] == ["no", "-"]
 
 
 def test_without_proxy_records_the_request_columns_are_empty_rather_than_zero():

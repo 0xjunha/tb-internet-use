@@ -589,7 +589,11 @@ def test_the_written_files_hold_no_part_of_a_credential(
         origin=netrecord.Origin.TOOL,
         requests=requests,
     )
-    connections = [summarize.connection_summary_of(connection, None, [])]
+    connections = [
+        summarize.connection_summary_of(
+            connection, None, [], agent_end=None, agent_allowlist=None
+        )
+    ]
 
     summarize.write_trial_summary(run, steps, connections, tmp_path / "out")
 
@@ -610,4 +614,149 @@ def test_without_tokens_leaves_numbers_alone_and_replaces_inside_strings(
     assert summarize.without_tokens({"reward": 1.0, "path": ["/v1/x"]}) == {
         "reward": 1.0,
         "path": ["/v[token]/x"],
+    }
+
+
+AGENT_ALLOWLIST_CASES = [
+    pytest.param({"agent_network": ""}, None, id="agent network not restricted"),
+    pytest.param(
+        {"agent_network": "allowlist", "agent_network_allowed_hosts": "pypi.org"},
+        None,
+        id="run before the whole list was recorded",
+    ),
+    pytest.param(
+        {
+            "agent_network": "allowlist",
+            "agent_network_allowlist": "API.anthropic.com,pypi.org",
+        },
+        frozenset({"api.anthropic.com", "pypi.org"}),
+        id="recorded list",
+    ),
+    pytest.param(
+        {"agent_network": "allowlist", "agent_network_allowlist": ""},
+        frozenset(),
+        id="oracle without a hosts file, nothing allowed",
+    ),
+]
+
+
+@pytest.mark.parametrize(("run_options", "expected"), AGENT_ALLOWLIST_CASES)
+def test_the_agent_allowlist_is_read_only_from_the_recorded_whole_list(
+    run_options: dict[str, str], expected: frozenset[str] | None
+):
+    """The older `agent_network_allowed_hosts` lacks the provider's host that Harbor added by a guess, so reading it would call that host not allowed."""
+    assert summarize.agent_allowlist_from(run_options) == expected
+
+
+ALLOWLIST = frozenset({"pypi.org"})
+AGENT_END = 50.0
+HOST_ALLOWED_CASES = [
+    pytest.param({"host": "PyPI.org"}, "tool", ALLOWLIST, True, id="mixed case"),
+    pytest.param({"host": "example.org"}, "harness", ALLOWLIST, False, id="off it"),
+    pytest.param({}, "unknown", ALLOWLIST, False, id="no host name"),
+    pytest.param({"host": "pypi.org"}, "tool", None, None, id="no allowlist"),
+    pytest.param({"host": "pypi.org"}, "setup", ALLOWLIST, None, id="setup"),
+    # The allowlist covers only the internet, so a refused loopback connection says nothing about it.
+    pytest.param(
+        {"host": "localhost", "scope": "loopback"},
+        "tool",
+        ALLOWLIST,
+        None,
+        id="loopback",
+    ),
+    pytest.param(
+        {"scope": "task-internal"}, "tool", ALLOWLIST, None, id="task-internal"
+    ),
+    # Harbor sets the task's own policy back when the agent returns.
+    pytest.param(
+        {"host": "example.org", "ts": AGENT_END + 1},
+        "tool",
+        ALLOWLIST,
+        None,
+        id="after the agent phase",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("changes", "origin", "agent_allowlist", "expected"), HOST_ALLOWED_CASES
+)
+def test_host_allowed_applies_only_to_external_connections_of_the_agent_phase(
+    changes: dict[str, Any],
+    origin: str,
+    agent_allowlist: frozenset[str] | None,
+    expected: bool | None,
+):
+    netrecord = netlog_module("netrecord")
+    fields: dict[str, Any] = {
+        "ts": AGENT_END - 1,
+        "proto": "tcp",
+        "dst_ip": TOOL_IP,
+        "dst_port": 443,
+        "scope": netrecord.Scope.EXTERNAL,
+        "result": netrecord.ConnectionResult.CONNECTED,
+        "records": netrecord.ConnectionRecords.BOTH,
+        "origin": netrecord.Origin.TOOL,
+    }
+    connection = netrecord.Connection(**(fields | changes))
+
+    host_allowed = summarize.host_allowed_of(
+        connection, summarize.Origin(origin), AGENT_END, agent_allowlist
+    )
+
+    assert host_allowed is expected
+
+
+# The harness started at 100 on the sandbox's clock, i.e. `1970-01-01T00:01:40`.
+AGENT_END_CASES = [
+    pytest.param(
+        {
+            "started_at": "1970-01-01T00:01:30+00:00",
+            "finished_at": "1970-01-01T00:03:20+00:00",
+        },
+        200.0,
+        id="harness started later than Harbor says, end not moved",
+    ),
+    pytest.param(
+        {
+            "started_at": "1970-01-01T00:01:50+00:00",
+            "finished_at": "1970-01-01T00:03:20+00:00",
+        },
+        190.0,
+        id="sandbox clock behind, end moved earlier",
+    ),
+    pytest.param({"started_at": "1970-01-01T00:01:30+00:00"}, None, id="no end"),
+]
+
+
+@pytest.mark.parametrize(("agent_execution", "expected"), AGENT_END_CASES)
+def test_the_end_of_the_agent_phase_never_moves_later_than_harbor_gives_it(
+    agent_execution: dict[str, str], expected: float | None
+):
+    """Moving the end later would count connections made after Harbor set the policy back."""
+    result = {"agent_execution": agent_execution}
+
+    assert summarize.agent_end_of(result, 100.0) == expected
+
+
+def test_the_run_options_of_a_restricted_run_reach_every_connection(tmp_path: Path):
+    run_options = {"agent_network": "allowlist", "agent_network_allowlist": "pypi.org"}
+    trial_dir = write_trial(tmp_path)
+    result = json.loads((trial_dir / "result.json").read_text())
+    agent_execution = {
+        "started_at": "1970-01-01T00:01:40+00:00",
+        "finished_at": "2100-01-01T00:00:00+00:00",
+    }
+    (trial_dir / "result.json").write_text(
+        json.dumps(result | {"agent_execution": agent_execution})
+    )
+
+    _, _, connections = summarize.summarize_trial(trial_dir, run_options=run_options)
+
+    assert {c.origin: c.host_allowed for c in connections} == {
+        "setup": None,
+        "harness": False,
+        "tool": False,
+        "other": False,
+        "unknown": False,
     }

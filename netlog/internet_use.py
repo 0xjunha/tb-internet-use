@@ -1,6 +1,6 @@
 """Group the external connections of one trial into the rows of `internet_use.tsv`, a table that a person reads beside `connections.jsonl`.
 
-`connections.jsonl` has a line per connection attempt, e.g. 1,240 lines in one trial, most of them repeats of one program reaching one host. A row of the table stands for every external connection with the same origin, candidate step, program, host, host source and port, so the table shows in a few dozen rows who reached what and when.
+`connections.jsonl` has a line per connection attempt, e.g. 1,240 lines in one trial, most of them repeats of one program reaching one host. A row of the table stands for every external connection with the same origin, candidate step, program, host, host source, port and `host_allowed`, so the table shows in a few dozen rows who reached what and when.
 
 Only external connections are rows, since loopback and task-internal connections never reach the internet. The sum of `connections` over the rows of an origin therefore equals `external_connections_by_origin` of `run.json`.
 """
@@ -27,6 +27,7 @@ INTERNET_USE_COLUMNS = (
     "port",
     "connections",
     "result",
+    "host_allowed",
     "requests",
     "status",
     "sent",
@@ -42,15 +43,15 @@ TSV_ESCAPES = {"\\": "\\\\", "\t": "\\t", "\n": "\\n", "\r": "\\r"}
 # First characters that make a spreadsheet read a cell as a formula. A lone `-` is the marker of a cell without a value and stays as it is.
 FORMULA_FIRST_CHARACTERS = ("=", "+", "@", "-")
 
-# The values that put connections into one row, i.e. the origin, the candidate step id, the program, the host or address, the host source and the port.
+# The values that put connections into one row, i.e. the origin, the candidate step id, the program, the host or address, the host source, the port and `host_allowed`.
 type InternetUseRowKey = tuple[
-    Origin, int | None, str | None, str, str | None, int | None
+    Origin, int | None, str | None, str, str | None, int | None, bool | None
 ]
 
 
 @dataclass(frozen=True)
 class InternetUseRow:
-    """A group of external connections of one trial with the same origin, candidate step, program, host, host source and port, one line of `internet_use.tsv`.
+    """A group of external connections of one trial with the same origin, candidate step, program, host, host source, port and `host_allowed`, one line of `internet_use.tsv`.
 
     It holds the values of its connections as `connections.jsonl` gives them, and `internet_use_tsv_of` writes them as counts and sums.
     """
@@ -69,6 +70,8 @@ class InternetUseRow:
     connection_count: int
     # Each result with its number of connections, the most frequent first.
     result_counts: tuple[tuple[str, int], ...]
+    # The `host_allowed` of the connections, a part of the key since connections to one host can begin before and after the agent phase ends.
+    host_allowed: bool | None
     # The requests that mitmproxy read on the connections. None when the trial has no mitmproxy records, since 0 would claim that a proxy saw no request.
     request_count: int | None
     # Each response status with its number of requests, the most frequent first.
@@ -92,7 +95,7 @@ def internet_use_rows_from(
 ) -> list[InternetUseRow]:
     """Group the external connections into rows in the order of each row's first connection.
 
-    The key holds only values that the table shows, so a row can mix protocols, e.g. TCP and UDP to port 443, which shows in `result`. Credentials are replaced after grouping, so two rows can look the same when their hosts differ only inside a credential.
+    The key holds only values that the table shows, so a row can mix protocols, e.g. TCP and UDP to port 443, which shows in `result`. Credentials are replaced after grouping, so two rows can look the same when their hosts differ only inside a credential. `host_allowed` is part of the key, since connections of one program to one host can begin before and after the agent phase ends.
     """
     tools_by_step_id = {step.step_id: step.tools for step in steps}
     connections_by_key: dict[InternetUseRowKey, list[ConnectionSummary]] = {}
@@ -106,6 +109,7 @@ def internet_use_rows_from(
             connection.host or connection.dst_ip,
             connection.host_source,
             connection.dst_port,
+            connection.host_allowed,
         )
         connections_by_key.setdefault(key, []).append(connection)
     return [
@@ -137,6 +141,7 @@ def internet_use_row_of(
         port=first.dst_port,
         connection_count=len(connections),
         result_counts=tuple(Counter(c.result for c in connections).most_common()),
+        host_allowed=first.host_allowed,
         request_count=len(requests) if has_proxy_record else None,
         status_counts=tuple(Counter(r.status for r in requests).most_common()),
         bytes_out=tuple(c.bytes_out for c in connections),
@@ -168,6 +173,7 @@ def cells_of(row: InternetUseRow) -> tuple[str, ...]:
         cell_text_of(row.port),
         str(row.connection_count),
         counts_text_of(row.result_counts),
+        yes_or_no_text_of(row.host_allowed),
         cell_text_of(row.request_count),
         counts_text_of(row.status_counts),
         byte_total_text_of(row.bytes_out),
@@ -212,6 +218,13 @@ def byte_count_text_of(byte_count: int) -> str:
             return f"{size:.1f}{unit}"
         size /= 1024
     return f"{size:.1f}G"
+
+
+def yes_or_no_text_of(value: bool | None) -> str:
+    """Give `yes` or `no` for a boolean, and `-` for None."""
+    if value is None:
+        return "-"
+    return "yes" if value else "no"
 
 
 def step_command_match_text_of(step_command_matches: tuple[bool | None, ...]) -> str:

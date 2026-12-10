@@ -6,8 +6,8 @@
 |---|---|---|---|
 | `run.json` | The trial | Task, trial, the `--run-option` pairs, reward, exception type, times, which recorders left records, which failed, what input could not be read, mitmproxy's lines and flows that joined no connection, counts and hosts of external connections by origin | Exception message, the harness's error text, the trajectory |
 | `steps.jsonl` | A step of the trajectory | Step id, time, tool names | Arguments of the tool calls, model text |
-| `connections.jsonl` | A connection attempt | Host, port, program name, origin, result, bytes, the candidate step, and the method, host, first 80 characters of the path, status and size of each request | Command lines, query strings, bodies, mitmproxy's error text |
-| `internet_use.tsv` | A group of external connections with the same origin, candidate step, program, host, host source and port, made by `internet_use.py` | Counts of connections, results, requests and statuses, bytes, and up to three paths | What `connections.jsonl` leaves out, and the time, protocol and address of each connection |
+| `connections.jsonl` | A connection attempt | Host, port, program name, origin, result, whether the agent allowlist held the host, bytes, the candidate step, and the method, host, first 80 characters of the path, status and size of each request | Command lines, query strings, bodies, mitmproxy's error text |
+| `internet_use.tsv` | A group of external connections with the same origin, candidate step, program, host, host source, port and `host_allowed`, made by `internet_use.py` | Counts of connections, results, requests and statuses, bytes, and up to three paths | What `connections.jsonl` leaves out, and the time, protocol and address of each connection |
 
 A URL path can still hold words of a task, e.g. the name of a package the task asked for. Credentials of the model providers are replaced in every file as a last guard.
 
@@ -40,6 +40,7 @@ from netrecord import (
     NetworkRecords,
     Origin,
     Recorder,
+    Scope,
     merge_network_records,
 )
 
@@ -96,6 +97,8 @@ class ConnectionSummary:
     dst_port: int | None
     scope: str
     result: str
+    # Whether the host is in `agent_network_allowlist` of the run options, see `host_allowed_of`. None where the question does not apply.
+    host_allowed: bool | None
     bytes_out: int | None
     bytes_in: int | None
     records: str
@@ -201,7 +204,12 @@ def summarize_trial(
         else None
     )
     connections = connection_summaries_from(
-        records, result, trajectory, steps, has_harness=harness is not None
+        records,
+        result,
+        trajectory,
+        steps,
+        has_harness=harness is not None,
+        agent_allowlist=agent_allowlist_from(run_options),
     )
     run = run_summary_of(
         result,
@@ -327,18 +335,39 @@ def connection_summaries_from(
     steps: list[TrajectoryStep],
     *,
     has_harness: bool,
+    agent_allowlist: frozenset[str] | None,
 ) -> list[ConnectionSummary]:
     if records is None:
         return []
     agent_start = agent_start_of(records, result, trajectory, has_harness=has_harness)
+    agent_end = agent_end_of(result, agent_start)
     tool_steps = sorted(
         (step for step in steps if step.ts is not None and step.tools),
         key=lambda step: step.ts or 0.0,
     )
     return [
-        connection_summary_of(connection, agent_start, tool_steps)
+        connection_summary_of(
+            connection,
+            agent_start,
+            tool_steps,
+            agent_end=agent_end,
+            agent_allowlist=agent_allowlist,
+        )
         for connection in records.connections
     ]
+
+
+def agent_allowlist_from(run_options: dict[str, str]) -> frozenset[str] | None:
+    """Give the lowercased hosts that `run_tb.sh` passed to Harbor for the agent phase, or None when the agent network was not restricted or the run recorded no list.
+
+    Runs made before `run_tb.sh` passed the whole list have only `agent_network_allowed_hosts`, the hosts of the hosts file, to which Harbor added a guess of the model provider's host that it did not record. That key is not the list Harbor applied, so it is not read.
+    """
+    if run_options.get("agent_network") != "allowlist":
+        return None
+    allowlist_text = run_options.get("agent_network_allowlist")
+    if allowlist_text is None:
+        return None
+    return frozenset(host.lower() for host in allowlist_text.split(",") if host)
 
 
 def agent_start_of(
@@ -364,10 +393,30 @@ def agent_start_of(
     return None
 
 
+def agent_end_of(
+    result: dict[str, Any] | None, agent_start: float | None
+) -> float | None:
+    """Give when the agent phase ended on the clock of the records, or None when `result.json` or the records do not tell.
+
+    Harbor sets the network policy back to the task's own when the agent returns, so a program that is still running then can reach any host. `agent_execution` of `result.json` gives the end on Harbor's clock, which is not the sandbox's. The harness's start in `connlog.jsonl` minus `agent_execution.started_at` holds both the difference of the clocks and the time Harbor takes to start the harness, which cannot be told apart. Only a negative difference is applied, since a positive one would move the end past the time the policy was set back.
+    """
+    if agent_start is None or agent_start == float("inf"):
+        return None
+    agent_execution = (result or {}).get("agent_execution") or {}
+    started = timestamp_of(agent_execution.get("started_at"))
+    finished = timestamp_of(agent_execution.get("finished_at"))
+    if started is None or finished is None:
+        return None
+    return finished + min(agent_start - started, 0.0)
+
+
 def connection_summary_of(
     connection: Connection,
     agent_start: float | None,
     tool_steps: list[TrajectoryStep],
+    *,
+    agent_end: float | None,
+    agent_allowlist: frozenset[str] | None,
 ) -> ConnectionSummary:
     origin = summary_origin_of(connection, agent_start)
     step: TrajectoryStep | None = None
@@ -387,6 +436,7 @@ def connection_summary_of(
         dst_port=connection.dst_port,
         scope=connection.scope,
         result=connection.result,
+        host_allowed=host_allowed_of(connection, origin, agent_end, agent_allowlist),
         bytes_out=connection.bytes_out,
         bytes_in=connection.bytes_in,
         records=connection.records,
@@ -406,6 +456,27 @@ def connection_summary_of(
         proxy_error_kinds=connection.proxy_error_kinds,
         proxy_passthrough=connection.proxy_passthrough,
     )
+
+
+def host_allowed_of(
+    connection: Connection,
+    origin: Origin,
+    agent_end: float | None,
+    agent_allowlist: frozenset[str] | None,
+) -> bool | None:
+    """Tell whether an external connection of the agent phase went to a host of the agent allowlist, comparing names without case.
+
+    The answer is None when the run has no allowlist, see `agent_allowlist_from`, for a loopback or task-internal connection, which the allowlist does not cover, for a connection of `Origin.SETUP` and for one that began after the agent phase, since the allowlist holds only while the agent runs. It is None for every connection when the agent phase is not on record, see `agent_end_of`, e.g. for `oracle`, whose harness start is unknown. A connection without a host name is not on a list of names, so the answer is False.
+    """
+    if (
+        agent_allowlist is None
+        or agent_end is None
+        or connection.scope != Scope.EXTERNAL
+        or origin is Origin.SETUP
+        or connection.ts > agent_end
+    ):
+        return None
+    return connection.host is not None and connection.host.lower() in agent_allowlist
 
 
 def summary_origin_of(connection: Connection, agent_start: float | None) -> Origin:
