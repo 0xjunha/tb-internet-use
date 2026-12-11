@@ -37,8 +37,8 @@ INTERNET_USE_COLUMNS = (
 )
 # How many request paths `example_paths` shows. The cell gives examples for a person to read and says how many it leaves out, while `connections.jsonl` holds every path.
 EXAMPLE_PATH_COUNT = 3
-# Characters that would break a line of the table or hide in it, i.e. the backslash of the escapes, the control characters such as a tab, a line feed and a carriage return, and the line separators that `str.splitlines` also splits at.
-TSV_ESCAPED_CHARACTERS = re.compile(r"[\\\x00-\x1f\x7f\x85  ]")
+# Characters that would break a line of the table or hide in it, i.e. the backslash of the escapes, the control characters such as a tab, a line feed and a carriage return, the line separators that `str.splitlines` also splits at, and the halves of a UTF-16 pair that come alone, e.g. from an escape such as `\udcff` in a JSON line of a recorder, which UTF-8 cannot encode.
+TSV_ESCAPED_CHARACTERS = re.compile(r"[\\\x00-\x1f\x7f\x85\u2028\u2029\ud800-\udfff]")
 TSV_ESCAPES = {"\\": "\\\\", "\t": "\\t", "\n": "\\n", "\r": "\\r"}
 # First characters that make a spreadsheet read a cell as a formula. A lone `-` is the marker of a cell without a value and stays as it is.
 FORMULA_FIRST_CHARACTERS = ("=", "+", "@", "-")
@@ -155,7 +155,7 @@ def internet_use_row_of(
 def internet_use_tsv_of(rows: Iterable[InternetUseRow]) -> str:
     r"""Give the rows as tab-separated lines under a line of the column names, to be read with a plain split at tabs or with `csv` and `QUOTE_NONE`.
 
-    A cell without a value is `-`. A value that the records lack inside a cell is `?`, e.g. a byte count that Zeek did not give. A backslash, tab, line feed or carriage return inside a value is written as `\\`, `\t`, `\n` or `\r`, any other control character as `\x` and two hex digits, and U+2028 and U+2029 as `\u` and four, so a value cannot break a line and the table holds no invisible character. A cell that a spreadsheet would read as a formula gets a `'` in front.
+    A cell without a value is `-`. A value that the records lack inside a cell is `?`, e.g. a byte count that Zeek did not give. A backslash, tab, line feed or carriage return inside a value is written as `\\`, `\t`, `\n` or `\r`, any other control character as `\x` and two hex digits, and U+2028, U+2029 and a lone surrogate, i.e. U+D800 to U+DFFF, as `\u` and four, so a value cannot break a line, the table holds no invisible character and it can be written as UTF-8. A cell that a spreadsheet would read as a formula gets a `'` in front.
     """
     lines = [INTERNET_USE_COLUMNS] + [cells_of(row) for row in rows]
     return "".join("\t".join(map(tsv_cell_of, line)) + "\n" for line in lines)

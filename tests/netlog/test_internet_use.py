@@ -281,6 +281,13 @@ def test_a_tab_newline_or_backslash_in_a_value_is_escaped_and_keeps_the_line_who
     assert row["program"] == "a\\tb\\nc\\r\\\\d\\x00e\\x85f\\u2028g\\u2029"
 
 
+def test_a_lone_surrogate_is_escaped_so_the_cell_can_be_written_as_utf_8():
+    cell = internet_use.tsv_cell_of("a\udcffb")
+
+    assert cell == "a\\udcffb"
+    assert cell.encode("utf-8") == b"a\\udcffb"
+
+
 PROGRAM_CELL_CASES = [
     ("formula", "=HYPERLINK()", "'=HYPERLINK()"),
     ("plus", "+1", "'+1"),

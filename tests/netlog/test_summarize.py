@@ -1,6 +1,7 @@
 """Test `netlog/summarize.py` on made-up trial folders, most of them of Claude Code."""
 
 import json
+import time
 from pathlib import Path
 from typing import Any
 
@@ -160,6 +161,47 @@ def test_each_origin_has_its_own_host_list_with_tool_other_and_unknown_apart(
     }
 
 
+def test_external_counts_leave_out_other_scopes_and_hosts_carry_the_host_name(
+    tmp_path: Path,
+):
+    """A private address, e.g. another container of the task, is not the internet, and a host found in `dns.log` names the external host list."""
+    trial_dir = write_trial(tmp_path)
+    zeek_dir = trial_dir / "artifacts" / "netlog" / "zeek" / "eth0"
+    flows = [
+        json.loads(line) for line in (zeek_dir / "conn.log").read_text().splitlines()
+    ]
+    flows.append(conn_line("C8", flows[-1]["ts"], 41008, "10.0.0.5"))
+    write_json_lines(zeek_dir / "conn.log", flows)
+    lookup = {
+        "ts": 1.0,
+        "id.orig_p": 33000,
+        "trans_id": 1,
+        "query": "tool.example",
+        "answers": [TOOL_IP],
+    }
+    write_json_lines(zeek_dir / "dns.log", [lookup])
+
+    run, _, connections = summarize.summarize_trial(trial_dir, run_options={})
+
+    assert connection_of(connections, "10.0.0.5").scope == "task-internal"
+    assert run.external_connections_by_origin["unknown"] == 1
+    assert run.external_hosts_by_origin["tool"] == {"tool.example:443": 1}
+
+
+def test_a_connection_summary_keeps_bytes_out_and_bytes_in_apart(tmp_path: Path):
+    trial_dir = write_trial(tmp_path)
+    conn_log = trial_dir / "artifacts" / "netlog" / "zeek" / "eth0" / "conn.log"
+    flows = [json.loads(line) for line in conn_log.read_text().splitlines()]
+    write_json_lines(
+        conn_log, [flow | {"orig_bytes": 100, "resp_bytes": 900} for flow in flows]
+    )
+
+    _, _, connections = summarize.summarize_trial(trial_dir, run_options={})
+
+    tool = connection_of(connections, TOOL_IP)
+    assert (tool.bytes_out, tool.bytes_in) == (100, 900)
+
+
 def test_a_tool_connection_gets_the_step_before_its_program_started_as_a_candidate(
     tmp_path: Path,
 ):
@@ -168,6 +210,51 @@ def test_a_tool_connection_gets_the_step_before_its_program_started_as_a_candida
     tool = connection_of(connections, TOOL_IP)
     assert (tool.candidate_step_id, tool.step_command_match) == (2, True)
     assert connection_of(connections, SETUP_IP).candidate_step_id is None
+
+
+def test_the_candidate_step_is_the_last_step_with_a_tool_call_before_the_program_started(
+    tmp_path: Path,
+):
+    """The tool's program starts at 10:00:02 and connects at 10:00:04, see `write_trial`."""
+    trial_dir = write_trial(tmp_path)
+    bash_call = tool_call("Bash", command="curl -s https://example.org/x")
+    steps = [
+        {
+            "step_id": 1,
+            "timestamp": "2026-12-08T10:00:00.500+00:00",
+            "tool_calls": [bash_call],
+        },
+        {
+            "step_id": 2,
+            "timestamp": "2026-12-08T10:00:01+00:00",
+            "tool_calls": [bash_call],
+        },
+        {"step_id": 3, "timestamp": "2026-12-08T10:00:01.500+00:00", "message": "text"},
+        {
+            "step_id": 4,
+            "timestamp": "2026-12-08T10:00:03+00:00",
+            "tool_calls": [bash_call],
+        },
+    ]
+    (trial_dir / "agent" / "trajectory.json").write_text(json.dumps({"steps": steps}))
+
+    _, _, connections = summarize.summarize_trial(trial_dir, run_options={})
+
+    assert connection_of(connections, TOOL_IP).candidate_step_id == 2
+
+
+def test_a_connection_without_a_program_on_record_gets_no_candidate_step(
+    tmp_path: Path,
+):
+    """Without a program there is no start to compare, and the time of the connection alone would give it the last step of any tool call."""
+    _, _, connections = summarize.summarize_trial(write_trial(tmp_path), run_options={})
+
+    unknown = connection_of(connections, UNKNOWN_IP)
+    assert (unknown.origin, unknown.candidate_step_id, unknown.step_command_match) == (
+        "unknown",
+        None,
+        None,
+    )
 
 
 def test_a_harness_connection_gets_the_last_earlier_step_that_fetched_its_host():
@@ -290,6 +377,14 @@ def test_a_request_keeps_its_host_and_the_first_80_characters_of_its_path_only()
     assert (request.host, request.path) == ("example.org", "/" + "a" * 79)
 
 
+def test_a_request_with_a_short_path_leaves_out_its_query_string():
+    request = summarize.request_summary_of(
+        "GET", "https://example.org/a?q=words", 200, 10
+    )
+
+    assert request.path == "/a"
+
+
 STEP_COMMAND_MATCH_CASES = [
     (
         "own arguments are words of the command",
@@ -319,6 +414,13 @@ STEP_COMMAND_MATCH_CASES = [
         ("bash",),
         False,
     ),
+    (
+        "only some arguments are words of the command",
+        "pip download pkg",
+        "pip download other-pkg",
+        (),
+        False,
+    ),
     # `-s` is a part of `-silent`, which a match by substring took for a match.
     (
         "a short argument inside a longer word",
@@ -346,6 +448,15 @@ def test_step_command_match_compares_whole_words_of_the_command(
     )()
 
     assert summarize.step_command_match_of(step, connection) is expected
+
+
+def test_step_command_match_is_unknown_for_a_step_without_a_command():
+    step = summarize.TrajectoryStep(
+        step_id=2, ts=0.0, tools=("WebFetch",), commands=(), url_hosts=frozenset()
+    )
+    connection = type("Connection", (), {"argv": "curl x", "ancestor_argvs": ()})()
+
+    assert summarize.step_command_match_of(step, connection) is None
 
 
 def test_run_json_records_options_and_recorders_and_leaves_out_free_text(
@@ -494,6 +605,81 @@ def test_steps_from_reads_only_the_arguments_that_the_harness_runs_or_fetches(
     (step,) = summarize.steps_from(trajectory, harness)
 
     assert (step.commands, step.url_hosts) == (commands, url_hosts)
+
+
+def test_steps_from_skips_a_url_time_or_arguments_it_cannot_read():
+    trajectory = {
+        "steps": [
+            {
+                "step_id": 1,
+                "timestamp": 1796000000,
+                "tool_calls": [
+                    tool_call("WebFetch", url="https://[docs.example/page"),
+                    {"function_name": "Bash", "arguments": '{"command": "ls"}'},
+                ],
+            }
+        ]
+    }
+
+    (step,) = summarize.steps_from(trajectory, summarize.harness_for("claude-code"))
+
+    assert (step.tools, step.url_hosts, step.ts, step.commands) == (
+        ("WebFetch", "Bash"),
+        frozenset(),
+        None,
+        (),
+    )
+
+
+ODD_TRAJECTORY_CASES = [
+    pytest.param({"steps": {"step_id": 1}}, [], id="steps as an object"),
+    pytest.param({"steps": ["text", 7]}, [], id="steps that are not objects"),
+    pytest.param({"steps": 7}, [], id="steps as a number"),
+    pytest.param(
+        {"steps": [{"step_id": [1], "tool_calls": [tool_call("Read")]}]},
+        [(None, ("Read",))],
+        id="a step id that is a list",
+    ),
+    pytest.param(
+        {"steps": [{"step_id": 1, "tool_calls": {"function_name": "Bash"}}]},
+        [(1, ())],
+        id="tool calls as an object",
+    ),
+    pytest.param(
+        {"steps": [{"step_id": 1, "tool_calls": ["Bash", tool_call("Read")]}]},
+        [(1, ("Read",))],
+        id="a tool call that is not an object",
+    ),
+]
+
+
+@pytest.mark.parametrize(("trajectory", "expected"), ODD_TRAJECTORY_CASES)
+def test_steps_from_skips_steps_and_calls_that_are_not_objects(
+    trajectory: dict[str, Any], expected: list[tuple[int, tuple[str, ...]]]
+):
+    steps = summarize.steps_from(trajectory, summarize.harness_for("claude-code"))
+
+    assert [(step.step_id, step.tools) for step in steps] == expected
+
+
+def test_a_time_without_a_zone_is_read_as_utc_whatever_the_local_zone(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("TZ", "Asia/Seoul")
+    time.tzset()
+    try:
+        assert summarize.timestamp_of("2026-12-08T10:00:00") == summarize.timestamp_of(
+            "2026-12-08T10:00:00+00:00"
+        )
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+
+def test_a_request_whose_url_cannot_be_read_has_no_host_or_path():
+    request = summarize.request_summary_of("GET", "https://[docs.example/a", 200, 10)
+
+    assert (request.host, request.path) == (None, None)
 
 
 def test_without_tokens_replaces_the_values_of_variables_named_as_keys_or_tokens(

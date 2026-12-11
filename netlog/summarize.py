@@ -22,10 +22,10 @@ import sys
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, fields, is_dataclass, replace
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, urlsplit
 
 sys.path.insert(0, str(Path(__file__).parent))
 from agent_harnesses import (
@@ -105,7 +105,7 @@ class ConnectionSummary:
     origin: Origin
     # The base name of the program, e.g. `pip`.
     program: str | None
-    # The step that probably started the connection, picked by `candidate_step_for` or `fetch_step_for`. A guess.
+    # The step that probably started the connection, picked by `candidate_step_for` or `fetch_step_for`. A guess. None for `setup` and for `unknown`, which has no program whose start could be compared.
     candidate_step_id: int | None
     # For a tool, whether the program or an ancestor ran with arguments that are all words of the candidate step's command. None when either is missing.
     step_command_match: bool | None
@@ -284,48 +284,72 @@ def agent_name_from(document: dict[str, Any] | None, key: str) -> str | None:
 def steps_from(
     trajectory: dict[str, Any] | None, harness: Harness | None
 ) -> list[TrajectoryStep]:
-    """Read the steps of the ATIF trajectory, keeping of each tool call its name and the command texts and URL hosts in the arguments that the harness names."""
+    """Read the steps of the ATIF trajectory, keeping of each tool call its name and the command texts and URL hosts in the arguments that the harness names.
+
+    A step or a call that is not an object is skipped, `steps` or `tool_calls` that is not a list counts as empty, and a step id that is not a whole number is left empty, so that an odd trajectory gives fewer steps instead of stopping the summary.
+    """
     command_arguments = harness.command_arguments if harness else frozenset()
     url_arguments = harness.url_arguments if harness else frozenset()
     steps: list[TrajectoryStep] = []
-    for step in (trajectory or {}).get("steps") or []:
-        calls = step.get("tool_calls") or []
+    for step in objects_of((trajectory or {}).get("steps")):
+        calls = objects_of(step.get("tool_calls"))
         urls = argument_values_of(calls, url_arguments)
         steps.append(
             TrajectoryStep(
-                step_id=step.get("step_id"),
+                step_id=step_id_of(step.get("step_id")),
                 ts=timestamp_of(step.get("timestamp")),
                 tools=tuple(call.get("function_name") for call in calls),
                 commands=argument_values_of(calls, command_arguments),
                 url_hosts=frozenset(
-                    host for url in urls if (host := urlsplit(url).hostname)
+                    host
+                    for url in urls
+                    if (parts := url_parts_of(url)) and (host := parts.hostname)
                 ),
             )
         )
     return steps
 
 
+def step_id_of(value: Any) -> int | None:
+    """Give a step id that is a whole number, and None for any other value, as for a step without an id, so that a list or an object cannot reach the rows that are keyed by it."""
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def objects_of(value: Any) -> list[dict[str, Any]]:
+    """Give the objects of a JSON list, and none for a value that is not a list."""
+    return (
+        [item for item in value if isinstance(item, dict)]
+        if isinstance(value, list)
+        else []
+    )
+
+
 def argument_values_of(
     calls: list[dict[str, Any]], tool_arguments: frozenset[HarnessToolArgument]
 ) -> tuple[str, ...]:
-    """Give the non-empty values of the named tool arguments in the calls, in the order of the calls and of the arguments within a call."""
+    """Give the non-empty values of the named tool arguments in the calls, in the order of the calls and of the arguments within a call. A call whose `arguments` is not an object, e.g. a JSON text, gives none."""
     return tuple(
         str(value)
         for call in calls
-        for name, value in (call.get("arguments") or {}).items()
+        if isinstance(arguments := call.get("arguments"), dict)
+        for name, value in arguments.items()
         if value
         and HarnessToolArgument(str(call.get("function_name")), name) in tool_arguments
     )
 
 
-def timestamp_of(text: str | None) -> float | None:
-    """Give the seconds since the epoch of an ISO time, reading a time without a zone as local time."""
-    if not text:
+def timestamp_of(text: object) -> float | None:
+    """Give the seconds since the epoch of an ISO time, reading a time without a zone as UTC, and None for a value that is not such a time.
+
+    Read as local time, such a time would move with the zone of the machine that runs this script, so that one trial would give other numbers on another machine.
+    """
+    if not text or not isinstance(text, str):
         return None
     try:
-        return datetime.fromisoformat(text).timestamp()
+        time = datetime.fromisoformat(text)
     except ValueError:
         return None
+    return (time if time.tzinfo else time.replace(tzinfo=UTC)).timestamp()
 
 
 def connection_summaries_from(
@@ -423,7 +447,7 @@ def connection_summary_of(
     command_match: bool | None = None
     if origin is Origin.HARNESS:
         step = fetch_step_for(connection.ts, connection.host, tool_steps)
-    elif origin is not Origin.SETUP:
+    elif origin in (Origin.TOOL, Origin.OTHER):
         step = candidate_step_for(connection.proc_start or connection.ts, tool_steps)
         command_match = step_command_match_of(step, connection) if step else None
     return ConnectionSummary(
@@ -549,14 +573,22 @@ def fetch_step_for(
 def request_summary_of(
     method: str | None, url: str | None, status: int | None, resp_bytes: int | None
 ) -> RequestSummary:
-    parts = urlsplit(url or "")
+    parts = url_parts_of(url) if url else None
     return RequestSummary(
         method=method,
-        host=parts.hostname,
-        path=parts.path[:URL_PATH_LENGTH] if url else None,
+        host=parts.hostname if parts else None,
+        path=parts.path[:URL_PATH_LENGTH] if parts else None,
         status=status,
         resp_bytes=resp_bytes,
     )
+
+
+def url_parts_of(url: str) -> SplitResult | None:
+    """Split a URL into its parts, and give None when it cannot be read, e.g. with an unclosed `[` in its host."""
+    try:
+        return urlsplit(url)
+    except ValueError:
+        return None
 
 
 def run_summary_of(
