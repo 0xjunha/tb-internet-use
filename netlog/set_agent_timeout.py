@@ -2,7 +2,7 @@
 
     python3 netlog/set_agent_timeout.py <task.toml> <hours>
 
-Harbor's `--agent-timeout-multiplier` holds for a whole job, while the tasks of one job have different `timeout_sec`, e.g. 28800 and 3600. Each task copy therefore carries the limit itself, and Harbor uses it with the multiplier of 1 that it takes when none is given.
+Harbor's `--agent-timeout-multiplier` is one value for a whole job, while Harbor computes the limit of each trial from the `timeout_sec` of its own task. A multiplier gives the same limit to every task of a job only when their `timeout_sec` are equal, so each task copy carries the limit itself, and Harbor uses it with the multiplier of 1 that it takes when none is given.
 """
 
 import argparse

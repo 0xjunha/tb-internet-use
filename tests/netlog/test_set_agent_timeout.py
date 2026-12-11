@@ -58,3 +58,15 @@ def test_command_line_rewrites_the_task_toml_in_place(tmp_path: Path):
 
     assert result.returncode == 0, result.stderr
     assert tomllib.loads(task_toml.read_text())["agent"]["timeout_sec"] == 7200
+
+
+def test_a_limit_is_added_to_an_agent_table_without_one():
+    rewritten_text = set_agent_timeout('[agent]\nuser = "agent"\n', 1.0)
+
+    assert rewritten_text == '[agent]\ntimeout_sec = 3600.0\nuser = "agent"\n'
+
+
+@pytest.mark.parametrize("hours", [0, -1])
+def test_a_limit_that_is_not_positive_fails(hours: float):
+    with pytest.raises(ValueError, match="positive"):
+        set_agent_timeout(TASK_TOML_TEXT, hours)

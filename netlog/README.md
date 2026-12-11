@@ -59,7 +59,7 @@ netlog/run_tb.sh proxy wal-recovery-ordering react-lead-form
 | `MODEL` | `<provider>/<model>` |
 | `ENV_TYPE` | `modal` (default), `docker` or `hub` (Harbor Hub, `plain` and `netlog` with `claude-code`, `oracle` or `codex` with an `openai/` model only, since the rest was not tried there) |
 | `HUB_ORG` | Harbor Hub organization of the jobs, your personal one by default |
-| `AGENT_HOURS` | Agent time limit, 1 by default |
+| `AGENT_HOURS` | Agent time limit, 1 by default, written into `[agent] timeout_sec` of each task copy |
 | `AGENT_NETWORK=allowlist` | Only the model provider's host is reachable while the agent runs. A variable that sends the harness to another endpoint, e.g. `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_USE_BEDROCK` or `CODEX_AUTH_JSON_PATH`, stops the run when it is set in the caller's environment or in a `.env.local` of the folder the script is called from, which `harbor run` loads |
 | `AGENT_NETWORK_ALLOWED_HOSTS` | File of further host names for the allowlist |
 | `INSTRUCTION_NOTE` | File of text appended to the task's instruction |
@@ -67,6 +67,55 @@ netlog/run_tb.sh proxy wal-recovery-ordering react-lead-form
 The tasks come from a clone of terminal-bench at the commit `TB_REF` of `run_tb.sh`, fetched to `netlog-runs/cache/terminal-bench` on the first run. A clone at another commit, e.g. from before `TB_REF` changed, stops the script until it is removed or moved. `run_options` of `run.json` gives the commit as `tb_ref`.
 
 A run goes to `netlog-runs/runs/<task>/<recording>/<YYYYMMDD-HHMMSS>/`, or `<recording>-<LABEL>` with `LABEL`, which git ignores. The script exits with 1 and names the task in its last line in two cases. The summary is written whenever a trial folder exists and `summarize.py` did not fail. A task is `failed` when the trial went wrong, i.e. Harbor's exit status was not 0, a Hub job did not end as `completed` or could not be fetched, the summary failed, or `run.json` shows an exception or an unreadable `result.json`. A `netlog` or `proxy` run is `network records incomplete` when a recorder of the recording left no records, no external connection at all is on record for a run of an agent with a harness, or `recorder_failures` has an entry, and the trial's own result is not affected. On the Hub the script waits for the job without a time limit and downloads it. Tasks run in the background, which ignores Ctrl-C, so after Ctrl-C the runs already started still finish, on every `ENV_TYPE`. When the script gives up waiting, `harbor hub job download <id> -o <dir>` with the id in `hub_job_id` fetches the job folder `<dir>/<job name>/`, with the trial one level below and no `netlog-summary/`. `summarize.py` run by hand on that trial knows no run options unless given with `--run-option`, so `host_allowed` of an allowlist run needs `agent_network=allowlist` and `agent_network_allowlist=<hosts>`.
+
+## Jobs of many tasks on Harbor Hub
+
+For many tasks, settings and repetitions, `submit` launches one Hub job and returns, so the laptop can be closed, and `collect` later downloads and summarizes every job that has ended. `submit` takes the environment variables above but `LABEL`, with `ENV_TYPE` `hub`, and the three below, and `collect` takes none.
+
+```bash
+# The open network, every task of the clone, 5 trials each.
+REPETITIONS=5 netlog/run_tb.sh submit netlog
+# The allowlist without further hosts, the tasks of excluded.txt left out.
+AGENT_NETWORK=allowlist EXCLUDE_TASKS=excluded.txt REPETITIONS=5 netlog/run_tb.sh submit netlog
+# Any time, as often as needed.
+netlog/run_tb.sh collect
+```
+
+| Environment variable | Effect |
+|---|---|
+| `REPETITIONS` | Trials of each task, Harbor's `-k`, 1 by default |
+| `MAX_CONCURRENT_TRIALS` | Trials of the job that run at once, Harbor's `-n`, 4 by default |
+| `EXCLUDE_TASKS` | File of tasks to leave out, one per line, with `#` comments. A name that is no task of the clone stops the script |
+
+A job holds every task of the clone, or the tasks given after the recording, without those of `EXCLUDE_TASKS`, for one model, harness and setting. Its name is `internet--tb-<version>--<model>--<harness>--<setting>`.
+
+| Part | Value |
+|---|---|
+| `<version>` | The first 7 characters of `TB_REF`, e.g. `d675993`, since the clone has no tag |
+| `<model>` | `MODEL` without its provider, e.g. `claude-sonnet-5-5`. `oracle` has no model, so its name leaves out this part, e.g. `internet--tb-d675993--oracle--on` |
+| `<harness>` | `AGENT`, e.g. `claude-code` |
+| `<setting>` | `on` without `AGENT_NETWORK`, `off` with `AGENT_NETWORK=allowlist` alone, and the name of the file `AGENT_NETWORK_ALLOWED_HOSTS` without its extension otherwise, e.g. `pkg` for `pkg.txt` |
+
+`submit` refuses a job whose folder exists or whose name the Hub already has, before anything is uploaded, so a job is never launched twice. The name does not hold the tasks, the recording, `AGENT_HOURS`, `REPETITIONS`, `INSTRUCTION_NOTE` or `HUB_ORG`. So after a try-out submit of a few tasks, a full submit of the same model, harness and setting is refused until the Hub job is renamed or deleted (`harbor hub job rename`, `harbor hub job delete`) and its folder removed. After a failed launch, remove its folder once `harbor hub job list --search <job name>` shows no such job. When the Hub does list the job but the folder has no `hub_job_id`, write the job's id into that file, and `collect` follows the job. The folder of a job is `netlog-runs/hub-jobs/<job name>/`.
+
+| Path in the folder | What it holds |
+|---|---|
+| `harbor.log` | The output of `harbor run`, `harbor hub job status` and `harbor hub job download` |
+| `hub_job_id`, `hub_job_status` | The id of the job, and its status when it was collected |
+| `run_options` | The `--run-option` pairs that `collect` gives `summarize.py`, one per line |
+| `expected_trial_count` | Tasks times `REPETITIONS`, the number of trial folders `collect` needs before it writes `collected` |
+| `harbor/<trial>/` | The trial as Harbor downloads it, e.g. `wal-recovery-ordering-tmp-<id>__<id>/`, and its `netlog-summary/`. `task` of `run.json` gives the task's name |
+| `collected` | The time of the collect that summarized every trial. `collect` skips the job from then on |
+
+For each job it collects, `collect` prints how many trials have an exception or an unreadable `result.json` and how many have incomplete network records, by the rules of the single-task runs above without Harbor's exit status, which a Hub job does not give for each trial. These trials do not change the exit status of `collect`. A job that has not ended is reported and left for the next `collect`. A `collect` cut short is finished by the next one without a second download. A download with fewer trial folders than `expected_trial_count`, e.g. when Harbor found no archive of some trials, is reported and not marked `collected`. Remove `harbor/` to download it again. After `harbor hub trial retry`, remove `collected` and `harbor/` to collect the job again.
+
+Harbor's own commands follow and compare the jobs.
+
+| Question | Command |
+|---|---|
+| Which jobs run, and how far | `harbor hub job list --search internet--`, `harbor hub job status <id>` |
+| How two jobs differ, e.g. `on` and `off` | `harbor hub job compare <id> <id>` |
+| Run the failed trials of a job again | `harbor hub trial retry --job <id> --failed-only` |
 
 ## Output files
 
@@ -126,6 +175,6 @@ Fields are commented at `ConnectionSummary` in `summarize.py`, columns at `Inter
 | `netrecord.py` | Merge the records of one trial |
 | `agent_harnesses.py` | The process pattern and tool arguments of each harness |
 | `summarize.py`, `internet_use.py` | Reduce one trial to the files of `netlog-summary/` |
-| `run_tb.sh` | Run Terminal-Bench tasks and summarize each trial |
+| `run_tb.sh` | Run Terminal-Bench tasks and summarize each trial, or submit and collect jobs of many tasks on Harbor Hub |
 | `merge_compose_files.py` | Merge a task's own Compose file with the recorder's, for the Hub |
 | `set_agent_network_policy.py`, `set_agent_timeout.py`, `agent_table.py` | Decide the network policy of the agent phase, and write it and the agent time limit into the `[agent]` table of a task copy |
