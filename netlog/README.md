@@ -68,10 +68,10 @@ A run goes to `netlog-runs/runs/<task>/<recording>/<YYYYMMDD-HHMMSS>/`, which gi
 
 | File | One row is |
 |---|---|
-| `connections.jsonl`, `lookups.jsonl` from `netrecord.py` | A connection attempt, a name lookup. They can hold a provider key, so share only `summary/` |
-| `summary/run.json`, `summary/steps.jsonl` | A trial, a step of the trajectory |
-| `summary/connections.jsonl` | A connection attempt |
-| `summary/internet_use.tsv` | The external connections with the same `origin`, `step`, `program`, `host`, `host_source`, `port` and `host_allowed` |
+| `connections.jsonl`, `lookups.jsonl` from `netrecord.py` | A connection attempt, a name lookup. They can hold a provider key, so share only `netlog-summary/` |
+| `netlog-summary/run.json`, `netlog-summary/steps.jsonl` | A trial, a step of the trajectory |
+| `netlog-summary/connections.jsonl` | A connection attempt |
+| `netlog-summary/internet_use.tsv` | The external connections with the same `origin`, `step`, `program`, `host`, `host_source`, `port` and `host_allowed` |
 
 Fields are commented at `ConnectionSummary` in `summarize.py`, columns at `InternetUseRow` in `internet_use.py` and values at the enums of `netrecord.py`. In the table, `-` is a cell without a value, `?` or `+?` marks a value that all or some connections lack, and `×` precedes a count.
 
@@ -118,5 +118,5 @@ Fields are commented at `ConnectionSummary` in `summarize.py`, columns at `Inter
 | `connlog/`, `zeek/`, `proxy/`, `compose/` | Source of `connlog.so`, the two images and the compose files |
 | `netrecord.py` | Merge the records of one trial |
 | `agent_harnesses.py` | The process pattern and tool arguments of each harness |
-| `summarize.py`, `internet_use.py` | Reduce one trial to the files of `summary/` |
+| `summarize.py`, `internet_use.py` | Reduce one trial to the files of `netlog-summary/` |
 | `run_tb.sh` | Run Terminal-Bench tasks and summarize each trial |

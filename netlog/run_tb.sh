@@ -271,9 +271,9 @@ run_task() {
   )
   local -a summary_arguments=() run_option
   for run_option in "${run_options[@]}"; do summary_arguments+=(--run-option "$run_option"); done
-  "${PYTHON[@]}" "$HERE/summarize.py" "${trial_dirs[0]}" "$run_dir/summary" "${summary_arguments[@]}"
+  "${PYTHON[@]}" "$HERE/summarize.py" "${trial_dirs[0]}" "$run_dir/netlog-summary" "${summary_arguments[@]}"
   [ "$harbor_status" -eq 0 ] || return 1
-  check_run_summary "$run_dir/summary/run.json"
+  check_run_summary "$run_dir/netlog-summary/run.json"
   touch "$succeeded_dir/$task"
 }
 

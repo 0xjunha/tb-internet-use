@@ -352,7 +352,7 @@ def test_run_json_records_options_and_recorders_and_leaves_out_free_text(
     tmp_path: Path,
 ):
     trial_dir = write_trial(tmp_path / "trial")
-    out_dir = tmp_path / "summary"
+    out_dir = tmp_path / "netlog-summary"
 
     summary = summarize.summarize_trial(
         trial_dir, run_options={"recording": "netlog", "run_id": "r1"}
@@ -375,7 +375,7 @@ def test_run_json_names_a_recorder_that_failed(tmp_path: Path):
     trial_dir = write_trial(tmp_path / "trial")
     failure = "2026-12-09T10:00:00Z copy of connlog.jsonl exited with status 1"
     (trial_dir / "artifacts" / "netlog" / "failed").write_text(failure + "\n")
-    out_dir = tmp_path / "summary"
+    out_dir = tmp_path / "netlog-summary"
 
     summarize.write_trial_summary(
         *summarize.summarize_trial(trial_dir, run_options={}), out_dir
