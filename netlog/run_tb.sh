@@ -320,7 +320,7 @@ run_task() {
   done
   copy_task "$TB/tasks/$task" "$run_dir/task"
   local restricted
-  restricted="$(task_settings_of "$run_dir/task/task.toml")"
+  restricted="$(network_restriction_of "$run_dir/task/task.toml")"
   local -a compose_options=()
   if [ "$RECORDING" != plain ]; then
     local compose_files compose_file
@@ -418,7 +418,7 @@ copy_task() {
 # Print yes for a task.toml when a phase that runs in the task's container
 # restricts the network, see is_network_restricted of set_agent_network_policy.py,
 # and no otherwise.
-task_settings_of() {
+network_restriction_of() {
   "${PYTHON[@]}" -c '
 import sys, tomllib
 
