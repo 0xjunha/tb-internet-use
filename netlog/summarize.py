@@ -142,6 +142,16 @@ class RunSummary:
     external_hosts_by_origin: dict[str, dict[str, int]]
 
 
+@dataclass(frozen=True)
+class RunProblems:
+    """Reasons that one trial must not be read as a whole record, kept apart by whether the trial itself went wrong, for `run_tb.sh` to report the run as failed or as one whose network records are incomplete."""
+
+    # Reasons that the trial itself went wrong, e.g. an exception. Its reward is not to be trusted.
+    trial_problems: list[str]
+    # Reasons that the network records of the trial are incomplete, e.g. a recorder without records. The trial's own result is not affected.
+    network_record_problems: list[str]
+
+
 def main() -> None:
     """Summarize the trial named on the command line and write the four files."""
     parser = argparse.ArgumentParser(
@@ -674,6 +684,47 @@ def credential_values_of(environment: Mapping[str, str]) -> list[str]:
         if CREDENTIAL_VARIABLE_PATTERN.search(name) and value.strip()
     }
     return sorted(values, key=len, reverse=True)
+
+
+def run_problems_of(run: Mapping[str, Any], *, harbor_exit_status: int) -> RunProblems:
+    """Give the reasons that a trial must not be read as a whole record, from its `run.json` and Harbor's exit status, for `run_tb.sh` to report the run on.
+
+    The exit status comes from the caller rather than from `run_options` of `run.json`, since `without_tokens` may have replaced the value there, e.g. `0` when a credential variable of the caller is set to `0`. A problem of the trial is an exit status of Harbor other than 0, an exception or an unreadable `result.json`. A problem of the network records is a failed recorder, a recorder of the run's `recording` that left no records, or, for an agent with a harness, no external connection at all on record. Connections of every origin count, since a static harness such as codex shows its own connections as `unknown` rather than `harness`. `zeek/entrypoint.sh` creates the folders and files of Zeek and `connlog.so` when it starts, so they exist even when nothing was recorded, while a harness reaches its model provider in every setting. mitmproxy creates `requests.jsonl` with its first line, so an `oracle` run, which may send no request through it, passes without that file. A missing file of another recorder alone is no reason, since e.g. Zeek writes no `conn.log` for an interface without traffic.
+    """
+    run_options = run["run_options"]
+    trial_problems: list[str] = []
+    if harbor_exit_status != 0:
+        trial_problems.append(f"harbor exit status {harbor_exit_status}")
+    if run["exception_type"]:
+        trial_problems.append("exception " + run["exception_type"])
+    if not run["result_readable"]:
+        trial_problems.append("result.json unreadable")
+    network_record_problems: list[str] = []
+    if run["recorder_failures"]:
+        network_record_problems.append(
+            "recorder failures: " + "; ".join(run["recorder_failures"])
+        )
+    recording = run_options.get("recording")
+    expected_recorders = {
+        "netlog": [Recorder.ZEEK, Recorder.CONNLOG],
+        "proxy": [Recorder.ZEEK, Recorder.CONNLOG, Recorder.MITMPROXY],
+    }.get(recording, [])
+    is_quiet_oracle_proxy = (
+        run_options.get("agent") == "oracle"
+        and "mitm/requests.jsonl" in run["missing_files"]
+    )
+    for recorder in expected_recorders:
+        if recorder is Recorder.MITMPROXY and is_quiet_oracle_proxy:
+            continue
+        if not run["has_records"][recorder]:
+            network_record_problems.append(f"no records of {recorder}")
+    if (
+        expected_recorders
+        and run_options.get("agent") != "oracle"
+        and not sum(run["external_connections_by_origin"].values())
+    ):
+        network_record_problems.append("no connection to an external address on record")
+    return RunProblems(trial_problems, network_record_problems)
 
 
 if __name__ == "__main__":

@@ -496,6 +496,230 @@ def test_run_json_names_a_recorder_that_failed(tmp_path: Path):
     assert run["recorder_failures"] == [failure]
 
 
+def run_json_of(
+    recording: str,
+    has_records: dict[str, bool],
+    *,
+    agent: str = "claude-code",
+    missing_files: list[str] | None = None,
+    harness_connections: int = 1,
+    connections_of_other_origins: dict[str, int] | None = None,
+    exception_type: str | None = None,
+    result_readable: bool = True,
+    recorder_failures: list[str] | None = None,
+) -> dict[str, Any]:
+    """Give the parts of a `run.json` that `run_problems_of` reads, of a run without an exception unless one is given."""
+    return {
+        "run_options": {
+            "recording": recording,
+            "agent": agent,
+            # As `without_tokens` writes it when a credential variable of the caller is set to `0`.
+            "harbor_exit_status": "[token]",
+        },
+        "exception_type": exception_type,
+        "result_readable": result_readable,
+        "recorder_failures": recorder_failures or [],
+        "has_records": has_records,
+        "missing_files": missing_files or [],
+        "external_connections_by_origin": {
+            "setup": 0,
+            "harness": harness_connections,
+            "tool": 0,
+            "other": 0,
+            "unknown": 0,
+            **(connections_of_other_origins or {}),
+        },
+    }
+
+
+NO_RECORDS = {"zeek": False, "connlog": False, "mitmproxy": False}
+ZEEK_AND_CONNLOG_RECORDS = {"zeek": True, "connlog": True, "mitmproxy": False}
+RUN_PROBLEM_CASES = [
+    (
+        "netlog without records",
+        run_json_of("netlog", NO_RECORDS),
+        ["no records of zeek", "no records of connlog"],
+    ),
+    ("plain without records", run_json_of("plain", NO_RECORDS), []),
+    (
+        "netlog with an interface without traffic",
+        run_json_of(
+            "netlog",
+            ZEEK_AND_CONNLOG_RECORDS,
+            missing_files=["zeek/eth0/conn.log"],
+        ),
+        [],
+    ),
+    (
+        "proxy without mitmproxy records",
+        run_json_of("proxy", ZEEK_AND_CONNLOG_RECORDS),
+        ["no records of mitmproxy"],
+    ),
+    (
+        "proxy of oracle without a request",
+        run_json_of(
+            "proxy",
+            ZEEK_AND_CONNLOG_RECORDS,
+            agent="oracle",
+            missing_files=["mitm/requests.jsonl"],
+        ),
+        [],
+    ),
+    (
+        "proxy of oracle without mitmproxy records or a missing requests file",
+        run_json_of("proxy", ZEEK_AND_CONNLOG_RECORDS, agent="oracle"),
+        ["no records of mitmproxy"],
+    ),
+    (
+        "proxy of a harness without mitmproxy records and a missing requests file",
+        run_json_of(
+            "proxy", ZEEK_AND_CONNLOG_RECORDS, missing_files=["mitm/requests.jsonl"]
+        ),
+        ["no records of mitmproxy"],
+    ),
+    (
+        "netlog of a harness without an external connection",
+        run_json_of("netlog", ZEEK_AND_CONNLOG_RECORDS, harness_connections=0),
+        ["no connection to an external address on record"],
+    ),
+    (
+        "netlog of oracle without an external connection",
+        run_json_of(
+            "netlog", ZEEK_AND_CONNLOG_RECORDS, agent="oracle", harness_connections=0
+        ),
+        [],
+    ),
+    (
+        "netlog of codex with only connections of other programs",
+        run_json_of(
+            "netlog",
+            ZEEK_AND_CONNLOG_RECORDS,
+            agent="codex",
+            harness_connections=0,
+            connections_of_other_origins={"other": 2},
+        ),
+        [],
+    ),
+    (
+        "netlog of codex with only connections of setup",
+        run_json_of(
+            "netlog",
+            ZEEK_AND_CONNLOG_RECORDS,
+            agent="codex",
+            harness_connections=0,
+            connections_of_other_origins={"setup": 1},
+        ),
+        [],
+    ),
+    (
+        "netlog of codex without an external connection",
+        run_json_of(
+            "netlog", ZEEK_AND_CONNLOG_RECORDS, agent="codex", harness_connections=0
+        ),
+        ["no connection to an external address on record"],
+    ),
+    (
+        "netlog of mini-swe-agent without an external connection",
+        run_json_of(
+            "netlog",
+            ZEEK_AND_CONNLOG_RECORDS,
+            agent="mini-swe-agent",
+            harness_connections=0,
+        ),
+        ["no connection to an external address on record"],
+    ),
+    (
+        "proxy with records of mitmproxy alone",
+        run_json_of("proxy", {"zeek": False, "connlog": False, "mitmproxy": True}),
+        ["no records of zeek", "no records of connlog"],
+    ),
+    (
+        "plain of a harness without an external connection",
+        run_json_of("plain", NO_RECORDS, harness_connections=0),
+        [],
+    ),
+]
+
+
+TRIAL_PROBLEM_CASES = [
+    pytest.param(
+        run_json_of("netlog", ZEEK_AND_CONNLOG_RECORDS),
+        0,
+        summarize.RunProblems([], []),
+        id="harbor exit status 0 stored as a replaced credential",
+    ),
+    pytest.param(
+        run_json_of("netlog", ZEEK_AND_CONNLOG_RECORDS),
+        1,
+        summarize.RunProblems(["harbor exit status 1"], []),
+        id="harbor exit status 1 with records",
+    ),
+    pytest.param(
+        run_json_of("netlog", ZEEK_AND_CONNLOG_RECORDS),
+        2,
+        summarize.RunProblems(["harbor exit status 2"], []),
+        id="harbor exit status 2",
+    ),
+    pytest.param(
+        run_json_of("netlog", ZEEK_AND_CONNLOG_RECORDS),
+        130,
+        summarize.RunProblems(["harbor exit status 130"], []),
+        id="harbor exit status 130",
+    ),
+    pytest.param(
+        run_json_of("netlog", ZEEK_AND_CONNLOG_RECORDS, result_readable=False),
+        0,
+        summarize.RunProblems(["result.json unreadable"], []),
+        id="an unreadable result.json",
+    ),
+    pytest.param(
+        run_json_of(
+            "netlog", ZEEK_AND_CONNLOG_RECORDS, exception_type="AgentTimeoutError"
+        ),
+        0,
+        summarize.RunProblems(["exception AgentTimeoutError"], []),
+        id="an exception with records",
+    ),
+    pytest.param(
+        run_json_of(
+            "netlog",
+            {"zeek": True, "connlog": False, "mitmproxy": False},
+            exception_type="AgentTimeoutError",
+            recorder_failures=["connlog.so stopped"],
+        ),
+        0,
+        summarize.RunProblems(
+            ["exception AgentTimeoutError"],
+            ["recorder failures: connlog.so stopped", "no records of connlog"],
+        ),
+        id="an exception and incomplete records",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("run", "expected"),
+    [case[1:] for case in RUN_PROBLEM_CASES],
+    ids=[case[0] for case in RUN_PROBLEM_CASES],
+)
+def test_network_records_are_incomplete_without_records_of_a_recorder_or_any_external_connection(
+    run: dict[str, Any], expected: list[str]
+):
+    assert summarize.run_problems_of(
+        run, harbor_exit_status=0
+    ) == summarize.RunProblems([], expected)
+
+
+@pytest.mark.parametrize(("run", "harbor_exit_status", "expected"), TRIAL_PROBLEM_CASES)
+def test_problems_of_the_trial_are_kept_apart_from_those_of_its_network_records(
+    run: dict[str, Any], harbor_exit_status: int, expected: Any
+):
+    assert (
+        summarize.run_problems_of(run, harbor_exit_status=harbor_exit_status)
+        == expected
+    )
+
+
 def test_an_unreadable_result_and_trajectory_are_marked_instead_of_left_as_nulls(
     tmp_path: Path,
 ):

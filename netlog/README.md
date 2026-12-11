@@ -64,7 +64,9 @@ netlog/run_tb.sh proxy wal-recovery-ordering react-lead-form
 | `AGENT_NETWORK_ALLOWED_HOSTS` | File of further host names for the allowlist |
 | `INSTRUCTION_NOTE` | File of text appended to the task's instruction |
 
-A run goes to `netlog-runs/runs/<task>/<recording>/<YYYYMMDD-HHMMSS>/`, which git ignores. On the Hub the script waits for the job without a time limit and downloads it. Tasks run in the background, which ignores Ctrl-C, so after Ctrl-C the runs already started still finish, on every `ENV_TYPE`. When the script gives up waiting, `harbor hub job download <id> -o <dir>` with the id in `hub_job_id` fetches the job folder `<dir>/<job name>/`, with the trial one level below and no `netlog-summary/`. `summarize.py` run by hand on that trial knows no run options unless given with `--run-option`, so `host_allowed` of an allowlist run needs `agent_network=allowlist` and `agent_network_allowlist=<hosts>`.
+The tasks come from a clone of terminal-bench at the commit `TB_REF` of `run_tb.sh`, fetched to `netlog-runs/cache/terminal-bench` on the first run. A clone at another commit, e.g. from before `TB_REF` changed, stops the script until it is removed or moved. `run_options` of `run.json` gives the commit as `tb_ref`.
+
+A run goes to `netlog-runs/runs/<task>/<recording>/<YYYYMMDD-HHMMSS>/`, or `<recording>-<LABEL>` with `LABEL`, which git ignores. The script exits with 1 and names the task in its last line in two cases. The summary is written whenever a trial folder exists and `summarize.py` did not fail. A task is `failed` when the trial went wrong, i.e. Harbor's exit status was not 0, a Hub job did not end as `completed` or could not be fetched, the summary failed, or `run.json` shows an exception or an unreadable `result.json`. A `netlog` or `proxy` run is `network records incomplete` when a recorder of the recording left no records, no external connection at all is on record for a run of an agent with a harness, or `recorder_failures` has an entry, and the trial's own result is not affected. On the Hub the script waits for the job without a time limit and downloads it. Tasks run in the background, which ignores Ctrl-C, so after Ctrl-C the runs already started still finish, on every `ENV_TYPE`. When the script gives up waiting, `harbor hub job download <id> -o <dir>` with the id in `hub_job_id` fetches the job folder `<dir>/<job name>/`, with the trial one level below and no `netlog-summary/`. `summarize.py` run by hand on that trial knows no run options unless given with `--run-option`, so `host_allowed` of an allowlist run needs `agent_network=allowlist` and `agent_network_allowlist=<hosts>`.
 
 ## Output files
 
@@ -112,6 +114,7 @@ Fields are commented at `ConnectionSummary` in `summarize.py`, columns at `Inter
 - Programs with their own CA list (Chrome, Java, certificate pinning) refuse mitmproxy's certificate. Their first connection to a host fails and later ones pass unread.
 - On Modal, Zeek can miss connections in the first seconds of a trial.
 - A trial with an entry in `recorder_failures` of `run.json` has gaps in its records.
+- A task whose image has no glibc, e.g. Alpine, gives no `connlog.so` lines, so its `netlog` or `proxy` run is reported as `network records incomplete` although Zeek's records are complete.
 
 ## Files
 

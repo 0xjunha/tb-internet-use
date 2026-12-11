@@ -30,7 +30,10 @@
 #                                       one per line, e.g. pypi.org, with # comments
 #   INSTRUCTION_NOTE=<file>             text added to the end of the task's instruction
 #   MAX_CONCURRENT_TASKS=4              tasks that run at once
-#   WORK=<repo>/netlog-runs             where the clone, notes and runs go (ignored by git)
+#   WORK=<repo>/netlog-runs             where the clone, notes and runs go (ignored by git).
+#                                       The tasks come from a clone of terminal-bench at
+#                                       TB_REF, fetched on the first run. A clone at another
+#                                       commit stops the script until it is removed or moved.
 #
 # Each run gets its own folder under $WORK/runs/, laid out as netlog/README.md
 # shows.
@@ -47,9 +50,14 @@
 # started go on waiting, downloading and summarizing, on every ENV_TYPE. A Hub
 # job also goes on when its run is killed, and `harbor hub job download <id>
 # -o <dir>` fetches it with the id in hub_job_id of the run folder.
-# The exit status is 1 when any task failed: Harbor or the Hub job failed, the
-# summary failed, or the summary shows an exception, an unreadable result or a
-# failed recorder.
+# The exit status is 1 when any task failed or has incomplete network records. A task
+# failed when Harbor or the Hub job failed, the summary failed, or the summary shows an
+# exception or an unreadable result. Its network records are incomplete when the summary
+# shows a failed recorder, a recorder of the recording without records, or no external
+# connection at all for an agent with a harness. The summary is written whenever a trial
+# folder exists and summarize.py did not fail, and incomplete records do not change the
+# trial's own result. Each task with a problem gets a line, and the last line names the
+# tasks of each kind.
 set -euo pipefail
 if [ "${BASH_VERSINFO[0]}" -lt 4 ] || { [ "${BASH_VERSINFO[0]}" -eq 4 ] && [ "${BASH_VERSINFO[1]}" -lt 4 ]; }; then
   echo "run_tb.sh: needs bash 4.4 or later for wait -n and inherit_errexit, found $BASH_VERSION" >&2
@@ -61,7 +69,7 @@ shopt -s inherit_errexit
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(dirname "$HERE")"
 TB_REPO=https://github.com/harbor-framework/terminal-bench
-TB_REF=0e13f62ec78bac0bd76121e6aa08d94069a4d3b0
+TB_REF=d67599388f60e132642ea8b428f31a2f7e3268cc
 PYTHON=(uv run --quiet --project "$REPO" python -I)
 export HARBOR_TELEMETRY=off
 
@@ -93,6 +101,7 @@ main() {
   validate_options "$@"
   TB="$WORK/cache/terminal-bench"
   [ -d "$TB/tasks" ] || fetch_task_repository
+  check_task_repository_commit
   check_tasks_exist "$@"
   if [ "$ENV_TYPE" = docker ] && [ "$RECORDING" != plain ]; then build_recorder_images; fi
   run_tasks "$@"
@@ -195,6 +204,15 @@ fetch_task_repository() {
   if [ -d "$TB/tasks" ]; then rm -rf "$clone"; else mv "$clone" "$TB"; fi
 }
 
+# Stop when the clone of the tasks, e.g. one made before TB_REF changed, holds
+# another commit than TB_REF. The clone is left as it is.
+check_task_repository_commit() {
+  local commit=""
+  if [ -e "$TB/.git" ]; then commit="$(git -C "$TB" rev-parse HEAD 2>/dev/null || true)"; fi
+  [ "$commit" = "$TB_REF" ] \
+    || die "$TB holds commit ${commit:-none (not a git clone)} instead of TB_REF $TB_REF, remove or move that folder to fetch the pinned commit"
+}
+
 # Check that each task exists and, under AGENT_NETWORK, that its agent phase gets
 # no hosts beyond the ones run_tb.sh passes and records.
 check_tasks_exist() {
@@ -220,41 +238,60 @@ build_recorder_images() {
 }
 
 # Start one background run per task, at most MAX_CONCURRENT_TASKS at once, and
-# exit with 1 after all have finished when any of them failed. A run that
-# succeeds leaves a file named after its task in a temporary folder, so a run
-# that stopped anywhere is one without it.
+# exit with 1 after all have finished when any of them failed or has incomplete
+# network records. A run that gets through leaves a file named after its task in
+# a temporary folder, holding `succeeded` or `network records incomplete`, so a
+# run that stopped anywhere is one without it.
 run_tasks() {
-  local succeeded_dir task running=0
-  succeeded_dir="$(mktemp -d)"
+  local outcome_dir task running=0
+  outcome_dir="$(mktemp -d)"
   for task in "$@"; do
     if [ "$running" -ge "$MAX_CONCURRENT_TASKS" ]; then
       wait -n || true
       running=$((running - 1))
     fi
-    run_task "$task" "$succeeded_dir" &
+    run_task "$task" "$outcome_dir" &
     running=$((running + 1))
   done
   wait || true
-  local -a failed_tasks=()
+  local -a failed_tasks=() incomplete_tasks=()
   for task in "$@"; do
-    [ -f "$succeeded_dir/$task" ] || failed_tasks+=("$task")
+    if [ ! -f "$outcome_dir/$task" ]; then
+      failed_tasks+=("$task")
+    elif [ "$(cat "$outcome_dir/$task")" != succeeded ]; then
+      incomplete_tasks+=("$task")
+    fi
   done
-  rm -r "$succeeded_dir"
-  [ "${#failed_tasks[@]}" -eq 0 ] || die "failed: ${failed_tasks[*]}"
+  rm -r "$outcome_dir"
+  local outcome_message=""
+  [ "${#failed_tasks[@]}" -eq 0 ] || outcome_message="failed: ${failed_tasks[*]}"
+  if [ "${#incomplete_tasks[@]}" -ne 0 ]; then
+    outcome_message+="${outcome_message:+; }network records incomplete: ${incomplete_tasks[*]}"
+  fi
+  [ -z "$outcome_message" ] || die "$outcome_message"
 }
 
 # Make the run folder, copy the task into it, run Harbor, summarize the trial
-# and check the summary. Touches <succeeded_dir>/<task> only when all of it
-# went well.
+# and check the summary. Writes <outcome_dir>/<task> only when the trial went
+# well, with `succeeded` or, when only its network records are incomplete,
+# `network records incomplete`.
 run_task() {
-  local task="$1" succeeded_dir="$2"
+  local task="$1" outcome_dir="$2"
   local recording_folder="$RECORDING${LABEL:+-$LABEL}"
-  local started_at run_id
-  started_at="$(date +%Y%m%d-%H%M%S)"
-  run_id="$task/$recording_folder/$started_at"
-  local run_dir="$WORK/runs/$run_id"
-  mkdir -p "$(dirname "$run_dir")"
-  mkdir "$run_dir"
+  local started_at run_id run_dir mkdir_error
+  while true; do
+    started_at="$(date +%Y%m%d-%H%M%S)"
+    run_id="$task/$recording_folder/$started_at"
+    run_dir="$WORK/runs/$run_id"
+    mkdir -p "$(dirname "$run_dir")"
+    if mkdir_error="$(mkdir "$run_dir" 2>&1)"; then break; fi
+    if [ ! -d "$run_dir" ]; then
+      echo "  $mkdir_error" >&2
+      return 1
+    fi
+    # Another run of the task with the same recording began in the same second.
+    sleep 1
+  done
   copy_task "$TB/tasks/$task" "$run_dir/task"
   local settings restricted multiplier
   settings="$(task_settings_of "$run_dir/task/task.toml")"
@@ -300,11 +337,11 @@ run_task() {
   if [ ! -d "${trial_dirs[0]}" ]; then
     local see_also=""
     if [ "$ENV_TYPE" = hub ]; then see_also=" and $run_dir/hub_job_status"; fi
-    echo "  no trial folder in $run_dir/harbor, see $run_dir/harbor.log$see_also" >&2
+    echo "  failed: $task: no trial folder in $run_dir/harbor, see $run_dir/harbor.log$see_also" >&2
     return 1
   fi
   local -a run_options=(
-    "run_id=$run_id" "recording=$RECORDING" "label=$LABEL" "agent=$AGENT" "model=$model"
+    "run_id=$run_id" "tb_ref=$TB_REF" "recording=$RECORDING" "label=$LABEL" "agent=$AGENT" "model=$model"
     "env_type=$ENV_TYPE" "agent_hours=$AGENT_HOURS" "agent_timeout_multiplier=$multiplier"
     "agent_network=$AGENT_NETWORK" "agent_network_allowed_hosts_file=${AGENT_NETWORK_ALLOWED_HOSTS##*/}"
     "agent_network_allowlist=$(IFS=,; echo "${ALLOWED_HOSTS[*]}")"
@@ -320,10 +357,17 @@ run_task() {
   fi
   local -a summary_arguments=() run_option
   for run_option in "${run_options[@]}"; do summary_arguments+=(--run-option "$run_option"); done
-  "${PYTHON[@]}" "$HERE/summarize.py" "${trial_dirs[0]}" "$run_dir/netlog-summary" "${summary_arguments[@]}"
-  [ "$harbor_status" -eq 0 ] || return 1
-  check_run_summary "$run_dir/netlog-summary/run.json"
-  touch "$succeeded_dir/$task"
+  if ! "${PYTHON[@]}" "$HERE/summarize.py" "${trial_dirs[0]}" "$run_dir/netlog-summary" "${summary_arguments[@]}"; then
+    echo "  failed: $task: summarize.py failed, see the lines above" >&2
+    return 1
+  fi
+  local summary_status=0
+  check_run_summary "$task" "$run_dir/netlog-summary/run.json" "$harbor_status" || summary_status=$?
+  case "$summary_status" in
+    0) echo succeeded > "$outcome_dir/$task" ;;
+    "$NETWORK_RECORDS_INCOMPLETE_STATUS") echo "network records incomplete" > "$outcome_dir/$task" ;;
+    *) return 1 ;;
+  esac
 }
 
 # Copy a task and apply AGENT_NETWORK, AGENT_NETWORK_ALLOWED_HOSTS and
@@ -513,24 +557,34 @@ log_hub_status_answer() {
   } >> "$log_file"
 }
 
-# Fail when run.json shows an exception, an unreadable result.json or a
-# recorder that failed, and print which.
+# The exit status of check_run_summary for a trial that went well but whose
+# network records are incomplete.
+NETWORK_RECORDS_INCOMPLETE_STATUS=3
+
+# Check run.json of a task with Harbor's exit status, given apart since run.json
+# holds it after credential values were replaced, and print what is wrong. The
+# status is 1 when the trial failed, i.e. Harbor's exit status was not 0, or run.json shows an
+# exception or an unreadable result.json, and NETWORK_RECORDS_INCOMPLETE_STATUS
+# when only the network records are incomplete, i.e. a recorder failed, a
+# recorder of the recording left no records or no external connection at all
+# is on record for an agent with a harness. The rules are run_problems_of of summarize.py.
 check_run_summary() {
   "${PYTHON[@]}" -c '
 import json, sys
 
-with open(sys.argv[1]) as file:
-    run = json.load(file)
-problems = []
-if run["exception_type"]:
-    problems.append("exception " + run["exception_type"])
-if not run["result_readable"]:
-    problems.append("result.json unreadable")
-if run["recorder_failures"]:
-    problems.append("recorder failures: " + "; ".join(run["recorder_failures"]))
-if problems:
-    sys.exit("  " + sys.argv[1] + ": " + ", ".join(problems))
-' "$1"
+task, run_json_path, harbor_exit_status, netlog_dir, incomplete_status = sys.argv[1:]
+sys.path.insert(0, netlog_dir)
+from summarize import run_problems_of
+
+with open(run_json_path) as file:
+    problems = run_problems_of(json.load(file), harbor_exit_status=int(harbor_exit_status))
+reasons = ", ".join(problems.trial_problems + problems.network_record_problems)
+if problems.trial_problems:
+    sys.exit(f"  failed: {task}: {reasons} ({run_json_path})")
+if problems.network_record_problems:
+    print(f"  network records incomplete: {task}: {reasons} ({run_json_path})", file=sys.stderr)
+    sys.exit(int(incomplete_status))
+' "$1" "$2" "$3" "$HERE" "$NETWORK_RECORDS_INCOMPLETE_STATUS"
 }
 
 main "$@"
