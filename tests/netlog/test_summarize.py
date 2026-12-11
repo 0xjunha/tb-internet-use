@@ -355,12 +355,12 @@ def test_run_json_records_options_and_recorders_and_leaves_out_free_text(
     out_dir = tmp_path / "summary"
 
     summary = summarize.summarize_trial(
-        trial_dir, run_options={"arm": "netlog", "run_id": "r1"}
+        trial_dir, run_options={"recording": "netlog", "run_id": "r1"}
     )
     summarize.write_trial_summary(*summary, out_dir)
 
     run = json.loads((out_dir / "run.json").read_text())
-    assert run["run_options"] == {"arm": "netlog", "run_id": "r1"}
+    assert run["run_options"] == {"recording": "netlog", "run_id": "r1"}
     assert (run["exception_type"], run["reward"]) == ("AgentTimeoutError", 1.0)
     assert run["has_records"] == {"zeek": True, "connlog": True, "mitmproxy": False}
     assert (run["missing_files"], run["unreadable_lines"]) == ([], {})

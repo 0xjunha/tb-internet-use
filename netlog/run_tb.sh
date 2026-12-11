@@ -2,11 +2,11 @@
 # Run Terminal-Bench tasks with an agent harness through Harbor, with or without
 # the network records, and summarize each trial with summarize.py.
 #
-#   netlog/run_tb.sh <arm> <task> [<task> ...]
+#   netlog/run_tb.sh <recording> <task> [<task> ...]
 #
-#   arm:  plain   no recording
-#         netlog  Zeek and connlog.so
-#         proxy   Zeek, connlog.so and mitmproxy
+#   recording:  plain   no recording
+#               netlog  Zeek and connlog.so
+#               proxy   Zeek, connlog.so and mitmproxy
 #
 # Options, given as environment variables:
 #   AGENT=claude-code                   or codex, mini-swe-agent, or oracle, the task's
@@ -16,7 +16,7 @@
 #                                       claude-code, required for codex and mini-swe-agent
 #   ENV_TYPE=modal                      or docker, which builds the recorder images first
 #   AGENT_HOURS=1                       agent time limit in hours, scaled from the task's own
-#   LABEL=<word>                        appended to the arm in the run folder, e.g. proxy-note
+#   LABEL=<word>                        appended to the recording in the run folder, e.g. proxy-note
 #   AGENT_NETWORK=allowlist             while the agent runs, only the model provider's host
 #                                       is reachable. Setup and the verifier keep the task's
 #                                       own network. The hosts are passed to Harbor with
@@ -70,12 +70,12 @@ WORK="${WORK:-$REPO/netlog-runs}"
 
 main() {
   [ $# -ge 2 ] || die "usage: run_tb.sh <plain|netlog|proxy> <task> [<task> ...]"
-  ARM="$1"; shift
+  RECORDING="$1"; shift
   validate_options "$@"
   TB="$WORK/cache/terminal-bench"
   [ -d "$TB/tasks" ] || fetch_task_repository
   check_tasks_exist "$@"
-  if [ "$ENV_TYPE" = docker ] && [ "$ARM" != plain ]; then build_recorder_images; fi
+  if [ "$ENV_TYPE" = docker ] && [ "$RECORDING" != plain ]; then build_recorder_images; fi
   run_tasks "$@"
 }
 
@@ -88,7 +88,7 @@ die() {
 # what depends on AGENT, which for claude-code is the default MODEL and
 # CLAUDE_FORCE_OAUTH.
 validate_options() {
-  case "$ARM" in plain|netlog|proxy) ;; *) die "unknown arm: $ARM (plain, netlog or proxy)";; esac
+  case "$RECORDING" in plain|netlog|proxy) ;; *) die "unknown recording: $RECORDING (plain, netlog or proxy)";; esac
   # The harnesses of netlog/agent_harnesses.py, which a test keeps equal to this list.
   case "$AGENT" in claude-code|codex|mini-swe-agent|oracle) ;; *) die "unknown AGENT: $AGENT, see the header of run_tb.sh";; esac
   case "$ENV_TYPE" in docker|modal) ;; *) die "unknown ENV_TYPE: $ENV_TYPE (docker or modal)";; esac
@@ -146,7 +146,7 @@ validate_options() {
   if [ "$ENV_TYPE" = modal ] && [ ! -f "$HOME/.modal.toml" ] && [ -z "${MODAL_TOKEN_ID:-}" ]; then
     die "no Modal token (run: uvx modal token new)"
   fi
-  if [ "$ENV_TYPE" = docker ] && [ "$ARM" != plain ]; then
+  if [ "$ENV_TYPE" = docker ] && [ "$RECORDING" != plain ]; then
     command -v docker >/dev/null || die "docker not found"
   fi
   WORK="$(mkdir -p "$WORK" && cd "$WORK" && pwd)"
@@ -188,7 +188,7 @@ check_tasks_exist() {
 build_recorder_images() {
   echo "building tb-netlog:dev"
   docker build -q -t tb-netlog:dev -f "$HERE/zeek/Dockerfile" "$HERE" >/dev/null
-  if [ "$ARM" = proxy ]; then
+  if [ "$RECORDING" = proxy ]; then
     echo "building tb-netlog-proxy:dev"
     docker build -q -t tb-netlog-proxy:dev -f "$HERE/proxy/Dockerfile" "$HERE" >/dev/null
   fi
@@ -223,9 +223,9 @@ run_tasks() {
 # went well.
 run_task() {
   local task="$1" succeeded_dir="$2"
-  local arm_folder="$ARM${LABEL:+-$LABEL}"
+  local recording_folder="$RECORDING${LABEL:+-$LABEL}"
   local run_id
-  run_id="$task/$arm_folder/$(date +%Y%m%d-%H%M%S)"
+  run_id="$task/$recording_folder/$(date +%Y%m%d-%H%M%S)"
   local run_dir="$WORK/runs/$run_id"
   mkdir -p "$(dirname "$run_dir")"
   mkdir "$run_dir"
@@ -234,7 +234,7 @@ run_task() {
   settings="$(task_settings_of "$run_dir/task/task.toml")"
   read -r restricted multiplier <<< "$settings"
   local -a compose_options=()
-  if [ "$ARM" != plain ]; then
+  if [ "$RECORDING" != plain ]; then
     local compose_files compose_file
     compose_files="$(compose_files_for "$restricted")"
     for compose_file in $compose_files; do
@@ -262,7 +262,7 @@ run_task() {
     return 1
   fi
   local -a run_options=(
-    "run_id=$run_id" "arm=$ARM" "label=$LABEL" "agent=$AGENT" "model=$model"
+    "run_id=$run_id" "recording=$RECORDING" "label=$LABEL" "agent=$AGENT" "model=$model"
     "env_type=$ENV_TYPE" "agent_hours=$AGENT_HOURS" "agent_timeout_multiplier=$multiplier"
     "agent_network=$AGENT_NETWORK" "agent_network_allowed_hosts_file=${AGENT_NETWORK_ALLOWED_HOSTS##*/}"
     "agent_network_allowlist=$(IFS=,; echo "${ALLOWED_HOSTS[*]}")"
@@ -291,7 +291,7 @@ copy_task() {
   if [ -n "$INSTRUCTION_NOTE" ]; then
     { echo; cat "$INSTRUCTION_NOTE"; } >> "$task_dir/instruction.md"
   fi
-  if [ "$ENV_TYPE" = modal ] && [ "$ARM" != plain ]; then
+  if [ "$ENV_TYPE" = modal ] && [ "$RECORDING" != plain ]; then
     mkdir "$task_dir/environment/_netlog"
     cp -R "$HERE/connlog" "$HERE/zeek" "$HERE/proxy" "$task_dir/environment/_netlog/"
   fi
@@ -325,7 +325,7 @@ print("yes" if restricted else "no", multiplier)
 ' "$1" "$AGENT_HOURS"
 }
 
-# Print the compose files of the arm, one per line, in the order Harbor needs.
+# Print the compose files of the recording, one per line, in the order Harbor needs.
 # On local Docker a task where some phase restricts the network gets Harbor's
 # egress sidecar, whose network namespace the recorders join without the
 # -main-network files.
@@ -335,7 +335,7 @@ compose_files_for() {
   echo netlog.yaml
   [ "$restricted" = yes ] || echo netlog-main-network.yaml
   [ "$ENV_TYPE" != modal ] || echo build-netlog.yaml
-  [ "$ARM" = proxy ] || return 0
+  [ "$RECORDING" = proxy ] || return 0
   echo proxy.yaml
   [ "$restricted" = yes ] || echo proxy-main-network.yaml
   [ "$ENV_TYPE" != modal ] || echo build-proxy.yaml

@@ -46,7 +46,7 @@ uv run python -I netlog/netrecord.py <trial>/artifacts <out-dir> --harness-patte
 
 ## Real tasks
 
-`run_tb.sh <arm> <task>...` runs Terminal-Bench tasks through Harbor and summarizes each trial. The arm is `plain` (no recorder), `netlog` (Zeek and `connlog.so`) or `proxy` (all three). Its header lists what it needs and the other options.
+`run_tb.sh <recording> <task>...` runs Terminal-Bench tasks through Harbor and summarizes each trial. The recording is `plain` (no recorder), `netlog` (Zeek and `connlog.so`) or `proxy` (all three). Its header lists what it needs and the other options.
 
 ```bash
 netlog/run_tb.sh proxy wal-recovery-ordering react-lead-form
@@ -62,7 +62,7 @@ netlog/run_tb.sh proxy wal-recovery-ordering react-lead-form
 | `AGENT_NETWORK_ALLOWED_HOSTS` | File of further host names for the allowlist |
 | `INSTRUCTION_NOTE` | File of text appended to the task's instruction |
 
-A run goes to `netlog-runs/runs/<task>/<arm>/<YYYYMMDD-HHMMSS>/`, which git ignores.
+A run goes to `netlog-runs/runs/<task>/<recording>/<YYYYMMDD-HHMMSS>/`, which git ignores.
 
 ## Output files
 

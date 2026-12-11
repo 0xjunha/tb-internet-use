@@ -120,7 +120,7 @@ class RunSummary:
 
     task: str | None
     trial: str | None
-    # Pairs given with `--run-option`, e.g. the run id and the arm.
+    # Pairs given with `--run-option`, e.g. the run id and the recording.
     run_options: dict[str, str]
     reward: float | None
     exception_type: str | None
@@ -154,7 +154,7 @@ def main() -> None:
         action="append",
         default=[],
         metavar="KEY=VALUE",
-        help="a pair written to run.json under run_options, e.g. arm=proxy, and can be given again",
+        help="a pair written to run.json under run_options, e.g. recording=proxy, and can be given again",
     )
     arguments = parser.parse_args()
     run_options = run_options_from(arguments.run_option, parser)
