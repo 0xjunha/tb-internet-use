@@ -21,7 +21,8 @@
 #                                       an openai/ model
 #   HUB_ORG=<organization>              the Harbor Hub organization that runs the jobs, your
 #                                       personal one when empty
-#   AGENT_HOURS=1                       agent time limit in hours, scaled from the task's own
+#   AGENT_HOURS=1                       agent time limit in hours, written into the [agent]
+#                                       timeout_sec of each task copy
 #   LABEL=<word>                        appended to the recording in the run folder, e.g. proxy-note
 #   AGENT_NETWORK=allowlist             while the agent runs, only the model provider's host
 #                                       is reachable. Setup and the verifier keep the task's
@@ -318,9 +319,8 @@ run_task() {
     sleep 1
   done
   copy_task "$TB/tasks/$task" "$run_dir/task"
-  local settings restricted multiplier
-  settings="$(task_settings_of "$run_dir/task/task.toml")"
-  read -r restricted multiplier <<< "$settings"
+  local restricted
+  restricted="$(task_settings_of "$run_dir/task/task.toml")"
   local -a compose_options=()
   if [ "$RECORDING" != plain ]; then
     local compose_files compose_file
@@ -344,7 +344,6 @@ run_task() {
   echo "[$(date +%H:%M:%S)] start  $run_id"
   local -a harbor_options=(
     -p "$run_dir/task" "${agent_options[@]}" "${compose_options[@]}"
-    --agent-timeout-multiplier "$multiplier"
   )
   # It goes to the run option harbor_exit_status. On Harbor Hub it is the 0 or 1
   # that run_hub_job returns.
@@ -367,7 +366,7 @@ run_task() {
   fi
   local -a run_options=(
     "run_id=$run_id" "tb_ref=$TB_REF" "recording=$RECORDING" "label=$LABEL" "agent=$AGENT" "model=$model"
-    "env_type=$ENV_TYPE" "agent_hours=$AGENT_HOURS" "agent_timeout_multiplier=$multiplier"
+    "env_type=$ENV_TYPE" "agent_hours=$AGENT_HOURS"
     "agent_network=$AGENT_NETWORK" "agent_network_allowed_hosts_file=${AGENT_NETWORK_ALLOWED_HOSTS##*/}"
     "agent_network_allowlist=$(IFS=,; echo "${ALLOWED_HOSTS[*]}")"
     "instruction_note=${INSTRUCTION_NOTE##*/}"
@@ -395,13 +394,14 @@ run_task() {
   esac
 }
 
-# Copy a task and apply AGENT_NETWORK, AGENT_NETWORK_ALLOWED_HOSTS and
-# INSTRUCTION_NOTE to the copy. On Modal and Harbor Hub the recorder sources go
+# Copy a task and apply AGENT_HOURS, AGENT_NETWORK, AGENT_NETWORK_ALLOWED_HOSTS
+# and INSTRUCTION_NOTE to the copy. On Modal and Harbor Hub the recorder sources go
 # along, since the build- files build the images from
 # /harbor/environment/_netlog, where Harbor uploads <task>/environment.
 copy_task() {
   local source_dir="$1" task_dir="$2"
   cp -R "$source_dir" "$task_dir"
+  "${PYTHON[@]}" "$HERE/set_agent_timeout.py" "$task_dir/task.toml" "$AGENT_HOURS"
   if [ -n "$AGENT_NETWORK" ]; then
     # The hosts go to Harbor with --allow-agent-host, see run_task.
     "${PYTHON[@]}" "$HERE/set_agent_network_policy.py" set "$task_dir/task.toml" "$AGENT_NETWORK"
@@ -415,22 +415,20 @@ copy_task() {
   fi
 }
 
-# Print two words for a task.toml. The first is yes when a phase that runs in
-# the task's container restricts the network, see is_network_restricted of
-# set_agent_network_policy.py. The second is the multiplier of the [agent]
-# timeout_sec that gives AGENT_HOURS.
+# Print yes for a task.toml when a phase that runs in the task's container
+# restricts the network, see is_network_restricted of set_agent_network_policy.py,
+# and no otherwise.
 task_settings_of() {
   "${PYTHON[@]}" -c '
 import sys, tomllib
 
-sys.path.insert(0, sys.argv[3])
+sys.path.insert(0, sys.argv[2])
 from set_agent_network_policy import is_network_restricted
 
 with open(sys.argv[1], "rb") as file:
     config = tomllib.load(file)
-multiplier = float(sys.argv[2]) * 3600 / config["agent"]["timeout_sec"]
-print("yes" if is_network_restricted(config) else "no", multiplier)
-' "$1" "$AGENT_HOURS" "$HERE"
+print("yes" if is_network_restricted(config) else "no")
+' "$1" "$HERE"
 }
 
 # Print the compose files of the recording, one per line, in the order Harbor needs.

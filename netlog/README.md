@@ -128,3 +128,4 @@ Fields are commented at `ConnectionSummary` in `summarize.py`, columns at `Inter
 | `summarize.py`, `internet_use.py` | Reduce one trial to the files of `netlog-summary/` |
 | `run_tb.sh` | Run Terminal-Bench tasks and summarize each trial |
 | `merge_compose_files.py` | Merge a task's own Compose file with the recorder's, for the Hub |
+| `set_agent_network_policy.py`, `set_agent_timeout.py`, `agent_table.py` | Decide the network policy of the agent phase, and write it and the agent time limit into the `[agent]` table of a task copy |

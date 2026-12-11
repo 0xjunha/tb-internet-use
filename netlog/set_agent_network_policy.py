@@ -9,7 +9,6 @@ Harbor adds a guess of the model provider's host to an allowlist unless the run 
 """
 
 import argparse
-import json
 import os
 import re
 import sys
@@ -21,14 +20,12 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).parent))
 from agent_harnesses import AGENT_NAMES_WITHOUT_HARNESS
+from agent_table import set_agent_table_value
 
 # A name of two or more labels whose last label starts with a letter, e.g. `files.pythonhosted.org`. Harbor's Modal environment drops a name without a dot in a Compose task, and the first letter of the last label keeps out IP addresses.
 _LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
 _LAST_LABEL = r"[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?"
 HOST_NAME_PATTERN = re.compile(rf"(?:{_LABEL}\.)+{_LAST_LABEL}", re.IGNORECASE)
-TABLE_HEADER_PATTERN = re.compile(r"^\s*\[")
-AGENT_TABLE_HEADER_PATTERN = re.compile(r"^\s*\[agent\]\s*(#.*)?$")
-NETWORK_MODE_KEY_PATTERN = re.compile(r"^\s*network_mode\s*=")
 # The host that the harness reaches for each provider of a model name `<provider>/<model>`, for the providers that `run_tb.sh` runs, e.g. `anthropic/claude-sonnet-5-5`.
 MODEL_PROVIDER_HOSTS = {
     "anthropic": "api.anthropic.com",
@@ -392,58 +389,13 @@ def verifier_environment_mode_of(verifier: dict[str, Any]) -> str | None:
 def set_agent_network_mode(task_toml_text: str, network_mode: str) -> str:
     """Write `network_mode` right under the `[agent]` header of a task.toml text, keeping every other line.
 
-    A task that `check_task_config` refuses raises its `ValueError`. The result is read back with `tomllib`, and a `ValueError` is raised when it cannot be read or differs from the task's config in anything but `network_mode`, e.g. when an `[agent]` line sits inside a multi-line string before the real header.
+    A task that `check_task_config` refuses raises its `ValueError`, and so does a text that `set_agent_table_value` cannot rewrite.
     """
     task_config = tomllib.loads(task_toml_text)
-    agent_table = task_config.get("agent")
-    if agent_table is None:
+    if task_config.get("agent") is None:
         raise ValueError("the task.toml has no [agent] table")
     check_task_config(task_config)
-
-    lines = task_toml_text.splitlines(keepends=True)
-    header_index = next(
-        (i for i, line in enumerate(lines) if AGENT_TABLE_HEADER_PATTERN.match(line)),
-        None,
-    )
-    if header_index is None:
-        raise ValueError("the task.toml has no [agent] header line")
-    header = lines[header_index]
-    line_end = "\r\n" if header.endswith("\r\n") else "\n"
-    if not header.endswith("\n"):
-        header += line_end
-    body_end = next(
-        (
-            i
-            for i in range(header_index + 1, len(lines))
-            if TABLE_HEADER_PATTERN.match(lines[i])
-        ),
-        len(lines),
-    )
-    rewritten_text = "".join(
-        [
-            *lines[:header_index],
-            header,
-            f"network_mode = {json.dumps(network_mode)}{line_end}",
-            *(
-                line
-                for line in lines[header_index + 1 : body_end]
-                if not NETWORK_MODE_KEY_PATTERN.match(line)
-            ),
-            *lines[body_end:],
-        ]
-    )
-
-    expected_config = {
-        **task_config,
-        "agent": {**agent_table, "network_mode": network_mode},
-    }
-    try:
-        rewritten_config = tomllib.loads(rewritten_text)
-    except tomllib.TOMLDecodeError:
-        rewritten_config = None
-    if rewritten_config != expected_config:
-        raise ValueError("could not rewrite the [agent] table of the task.toml")
-    return rewritten_text
+    return set_agent_table_value(task_toml_text, "network_mode", network_mode)
 
 
 def distinct_hosts_from(hosts: Iterable[str]) -> list[str]:
