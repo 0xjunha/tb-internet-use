@@ -26,6 +26,10 @@
 #                                       is reachable. Setup and the verifier keep the task's
 #                                       own network. The hosts are passed to Harbor with
 #                                       --allow-agent-host and recorded in run.json.
+#                                       A variable that sends the harness to another
+#                                       host, e.g. ANTHROPIC_BASE_URL or CLAUDE_CODE_USE_BEDROCK,
+#                                       stops the script when it is set in the environment
+#                                       or in a .env.local of the folder it is called from.
 #   AGENT_NETWORK_ALLOWED_HOSTS=<file>  hosts also reachable under AGENT_NETWORK=allowlist,
 #                                       one per line, e.g. pypi.org, with # comments
 #   INSTRUCTION_NOTE=<file>             text added to the end of the task's instruction
@@ -162,6 +166,10 @@ validate_options() {
     # whatever provider the model name gives.
     [ "$AGENT" != claude-code ] || [[ "$MODEL" == anthropic/* ]] \
       || die "AGENT_NETWORK=allowlist with AGENT=claude-code needs an anthropic/ model, got: $MODEL"
+    local -a endpoint_variables_arguments=(--agent-network "$AGENT_NETWORK" --agent "$AGENT")
+    if [ "$AGENT" != oracle ]; then endpoint_variables_arguments+=(--model "$MODEL"); fi
+    "${PYTHON[@]}" "$HERE/set_agent_network_policy.py" check-endpoint-variables "${endpoint_variables_arguments[@]}" \
+      || die "AGENT_NETWORK=allowlist cannot hold for this harness, see the line above"
     local -a allowed_hosts_arguments=()
     if [ "$AGENT" != oracle ]; then allowed_hosts_arguments+=(--model "$MODEL"); fi
     if [ -n "$AGENT_NETWORK_ALLOWED_HOSTS" ]; then
@@ -390,32 +398,22 @@ copy_task() {
   fi
 }
 
-# Print two words for a task.toml. The first is yes when any table sets a
-# network mode other than public, or the older `allow_internet = false`. The
-# second is the multiplier of the [agent] timeout_sec that gives AGENT_HOURS.
+# Print two words for a task.toml. The first is yes when a phase that runs in
+# the task's container restricts the network, see is_network_restricted of
+# set_agent_network_policy.py. The second is the multiplier of the [agent]
+# timeout_sec that gives AGENT_HOURS.
 task_settings_of() {
   "${PYTHON[@]}" -c '
 import sys, tomllib
 
-def modes_of(value):
-    if isinstance(value, dict):
-        for key, item in value.items():
-            if key == "network_mode":
-                yield item
-            elif key == "allow_internet" and item is False:
-                yield "no-network"
-            else:
-                yield from modes_of(item)
-    elif isinstance(value, list):
-        for item in value:
-            yield from modes_of(item)
+sys.path.insert(0, sys.argv[3])
+from set_agent_network_policy import is_network_restricted
 
 with open(sys.argv[1], "rb") as file:
     config = tomllib.load(file)
-restricted = any(mode != "public" for mode in modes_of(config))
 multiplier = float(sys.argv[2]) * 3600 / config["agent"]["timeout_sec"]
-print("yes" if restricted else "no", multiplier)
-' "$1" "$AGENT_HOURS"
+print("yes" if is_network_restricted(config) else "no", multiplier)
+' "$1" "$AGENT_HOURS" "$HERE"
 }
 
 # Print the compose files of the recording, one per line, in the order Harbor needs.

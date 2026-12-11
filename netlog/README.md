@@ -28,7 +28,7 @@ harbor run -p <task> -a <agent> -m <model> \
 | Environment | Change to the command |
 |---|---|
 | Any, without mitmproxy | Leave out both `proxy` files |
-| Local Docker, task network `no-network` or `allowlist` in some phase | Leave out both `-main-network` files |
+| Local Docker, task network `no-network` or `allowlist` in some phase other than a verifier with its own environment | Leave out both `-main-network` files |
 | Modal | Add `-e modal`, `build-netlog.yaml` after the `netlog` files and `build-proxy.yaml` after the `proxy` files, and copy `connlog/`, `zeek/` and `proxy/` to `<task>/environment/_netlog` |
 | Harbor Hub (mitmproxy was not tried there) | Leave out `-e` and both `proxy` files, add `--launch -y`, and for `claude-code` add `--one-off-secret CLAUDE_CODE_OAUTH_TOKEN --credential-mode direct`. Copy the sources as for Modal. The Hub refuses `--extra-docker-compose`, so merge the `netlog` files and `build-netlog.yaml` into `<task>/environment/docker-compose.yaml` with `merge_compose_files.py`, the task's own file first if it has one |
 
@@ -60,7 +60,7 @@ netlog/run_tb.sh proxy wal-recovery-ordering react-lead-form
 | `ENV_TYPE` | `modal` (default), `docker` or `hub` (Harbor Hub, `plain` and `netlog` with `claude-code` or `oracle` only, since the rest was not tried there) |
 | `HUB_ORG` | Harbor Hub organization of the jobs, your personal one by default |
 | `AGENT_HOURS` | Agent time limit, 1 by default |
-| `AGENT_NETWORK=allowlist` | Only the model provider's host is reachable while the agent runs |
+| `AGENT_NETWORK=allowlist` | Only the model provider's host is reachable while the agent runs. A variable that sends the harness to another endpoint, e.g. `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_USE_BEDROCK` or `CODEX_AUTH_JSON_PATH`, stops the run when it is set in the caller's environment or in a `.env.local` of the folder the script is called from, which `harbor run` loads |
 | `AGENT_NETWORK_ALLOWED_HOSTS` | File of further host names for the allowlist |
 | `INSTRUCTION_NOTE` | File of text appended to the task's instruction |
 
@@ -99,9 +99,11 @@ Fields are commented at `ConnectionSummary` in `summarize.py`, columns at `Inter
 
 | `host_allowed` | `result` | What it means |
 |---|---|---|
-| `no` | `reset_without_reply`, `refused`, `blocked` or `rejected_locally` | The allowlist blocked the connection |
-| `yes` | Failed, e.g. `refused` | An allowed host that the setting still kept out, e.g. port 80 on Modal |
+| `no` | `reset_without_reply`, `refused` or `blocked` | The allowlist blocked the connection |
+| `yes` | `reset_without_reply` or `refused` | An allowed host that the setting still kept out, e.g. port 80 on Modal |
 | `no` | `connected` | The allowlist did not hold for this connection, which only the trial itself can explain |
+| `no` | `no_answer` | Not told by the records, since a block that drops the SYN and a server that does not answer look the same. The stored allowlist runs have none |
+| `yes` or `no` | `rejected_locally` | Not the allowlist. `connect()` failed in the container before any packet, in the stored runs always to an IPv6 address without a route, with and without an allowlist |
 
 ## Limits
 
