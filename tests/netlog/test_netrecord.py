@@ -1100,7 +1100,11 @@ def test_a_recorder_that_failed_is_reported_beside_the_records_it_left(
     (tmp_path / "netlog").mkdir()
     (tmp_path / "netlog" / "failed").write_text(failure + "\n")
 
-    records = merged(tmp_path, zeek={"eth0": {"conn.log": flows}}, connlog=[])
+    records = merged(
+        tmp_path,
+        zeek={"eth0": {"conn.log": flows}},
+        connlog=[connect_line(10.0, 40000, (SERVER_IP, 443))],
+    )
 
     assert records.recorder_failures == (failure,)
     assert records.recorders_with_records == {"zeek", "connlog"}
@@ -1543,7 +1547,7 @@ def test_more_than_one_start_of_mitmproxy_is_a_recorder_failure(
         (
             (SERVER_IP, 443),
             (
-                "zeek recorded no flow while connlog.so recorded 1 calls to external addresses",
+                "zeek recorded no flow while connlog.so recorded calls to external addresses: 1",
             ),
         ),
         (("127.0.0.1", 8080), ()),
@@ -1556,6 +1560,239 @@ def test_calls_to_the_internet_while_zeek_saw_no_flow_are_a_recorder_failure(
     call = connect_line(10.0, 40000, destination)
 
     records = merged(tmp_path, zeek={"eth0": {}}, connlog=[call])
+
+    assert records.recorder_failures == expected
+
+
+RESOLVE_LINE = {
+    "ts": 9.0,
+    "pid": 20,
+    "ev": "resolve",
+    "api": "getaddrinfo",
+    "name": "example.org",
+    "rc": 0,
+    "addrs": [SERVER_IP],
+    "exe": "/usr/bin/curl",
+}
+WARMUP_LOOKUP_FLOW = conn_line(
+    "L1", 1.0, ("127.0.0.1", 33000), ("127.0.0.11", 53), proto="udp"
+)
+EXTERNAL_FLOW = conn_line("C1", 10.0, (CONTAINER_IP, 40000), (SERVER_IP, 443))
+CONNLOG_SILENT_CASES = [
+    (
+        "an external flow",
+        {"eth0": {"conn.log": [EXTERNAL_FLOW]}},
+        [],
+        (
+            "connlog.so recorded no line while zeek recorded connections to external addresses: 1",
+        ),
+    ),
+    (
+        "an external flow and a lookup",
+        {"eth0": {"conn.log": [EXTERNAL_FLOW]}},
+        [RESOLVE_LINE],
+        (),
+    ),
+    ("only a lookup on lo", {"lo": {"conn.log": [WARMUP_LOOKUP_FLOW]}}, [], ()),
+    (
+        "only a UDP flow",
+        {
+            "eth0": {
+                "conn.log": [
+                    conn_line(
+                        "C1", 10.0, (CONTAINER_IP, 50000), (SERVER_IP, 443), proto="udp"
+                    )
+                ]
+            }
+        },
+        [],
+        (
+            "connlog.so recorded no line while zeek recorded connections to external addresses: 1",
+        ),
+    ),
+    (
+        "only a flow inside the task",
+        {
+            "eth0": {
+                "conn.log": [
+                    conn_line("C1", 10.0, (CONTAINER_IP, 40000), ("172.17.0.3", 5432))
+                ]
+            }
+        },
+        [],
+        (),
+    ),
+    (
+        "only an ICMP echo request",
+        {
+            "eth0": {
+                "conn.log": [
+                    conn_line(
+                        "C1",
+                        10.0,
+                        (CONTAINER_IP, 8),
+                        (SERVER_IP, 0),
+                        proto="icmp",
+                        state="OTH",
+                    )
+                ]
+            }
+        },
+        [],
+        (),
+    ),
+    (
+        "only a multicast datagram",
+        {
+            "eth0": {
+                "conn.log": [
+                    conn_line(
+                        "C1",
+                        10.0,
+                        (CONTAINER_IP, 5353),
+                        ("224.0.0.251", 5353),
+                        proto="udp",
+                    )
+                ]
+            }
+        },
+        [],
+        (),
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("zeek", "connlog", "expected"),
+    [case[1:] for case in CONNLOG_SILENT_CASES],
+    ids=[case[0] for case in CONNLOG_SILENT_CASES],
+)
+def test_flows_to_the_internet_while_connlog_wrote_no_line_are_a_recorder_failure(
+    tmp_path: Path,
+    zeek: dict[str, dict[str, list[dict[str, Any]]]],
+    connlog: list[dict[str, Any]],
+    expected: tuple[str, ...],
+):
+    """`connlog.so` that was not loaded into the programs, e.g. in an image without glibc, writes nothing."""
+    records = merged(tmp_path, zeek=zeek, connlog=connlog)
+
+    assert records.recorder_failures == expected
+
+
+def test_the_recorder_s_own_lookup_does_not_hide_that_zeek_saw_no_flow_of_the_programs(
+    tmp_path: Path,
+):
+    """`zeek/entrypoint.sh` makes one lookup once Zeek captures, so a Zeek in the wrong network namespace can still see that flow on `lo`."""
+    calls = [
+        connect_line(10.0, 40000, (SERVER_IP, 443)),
+        # e.g. an IPv6 attempt without a route, which sends nothing
+        connect_line(10.5, 0, ("2606:4700::1", 443), errno=101),
+    ]
+
+    records = merged(
+        tmp_path,
+        zeek={"lo": {"conn.log": [WARMUP_LOOKUP_FLOW]}},
+        connlog=calls,
+    )
+
+    assert records.recorder_failures == (
+        "zeek recorded no flow while connlog.so recorded calls to external addresses: 1",
+    )
+
+
+ZEEK_SILENT_CASES = [
+    pytest.param(
+        [connect_line(10.0, 50000, (SERVER_IP, 443), proto="udp", errno=0)],
+        {},
+        (),
+        id="only a UDP call",
+    ),
+    pytest.param(
+        [connect_line(10.0, 40000, (SERVER_IP, 443))],
+        {
+            "lo": {
+                "conn.log": [
+                    conn_line("H1", 1.0, ("127.0.0.1", 39000), (PROXY_IP, PROXY_PORT))
+                ]
+            }
+        },
+        (
+            "zeek recorded no flow while connlog.so recorded calls to external addresses: 1",
+        ),
+        id="only a health check of the proxy",
+    ),
+    pytest.param(
+        [connect_line(10.0, 40000, (SERVER_IP, 443))],
+        {
+            "eth0": {
+                "conn.log": [
+                    conn_line(
+                        "L1", 9.0, (CONTAINER_IP, 33000), ("8.8.8.8", 53), proto="udp"
+                    )
+                ]
+            }
+        },
+        (
+            "zeek recorded no flow while connlog.so recorded calls to external addresses: 1",
+        ),
+        id="only a name lookup",
+    ),
+    pytest.param(
+        [connect_line(10.0, 40000, (SERVER_IP, 443))],
+        {
+            "eth0": {
+                "conn.log": [
+                    conn_line(
+                        "I1",
+                        10.1,
+                        (CONTAINER_IP, 3),
+                        (SERVER_IP, 3),
+                        proto="icmp",
+                        state="OTH",
+                    )
+                ]
+            }
+        },
+        (
+            "zeek recorded no flow while connlog.so recorded calls to external addresses: 1",
+        ),
+        id="only an ICMP port unreachable",
+    ),
+    pytest.param(
+        [connect_line(10.0, 40000, (SERVER_IP, 443))],
+        {
+            "eth0": {
+                "conn.log": [
+                    conn_line("C1", 10.0, (CONTAINER_IP, 40001), ("172.17.0.3", 5432))
+                ]
+            }
+        },
+        (),
+        id="a flow inside the task",
+    ),
+    pytest.param(
+        [connect_line(10.0, 40000, (SERVER_IP, 443))],
+        {
+            "lo": {
+                "conn.log": [
+                    conn_line("C1", 10.0, ("127.0.0.1", 40001), ("127.0.0.1", 8080))
+                ]
+            }
+        },
+        (),
+        id="a flow on lo",
+    ),
+]
+
+
+@pytest.mark.parametrize(("connlog", "zeek", "expected"), ZEEK_SILENT_CASES)
+def test_tcp_calls_without_an_attempt_flow_of_zeek_on_any_interface_are_a_recorder_failure(
+    tmp_path: Path,
+    connlog: list[dict[str, Any]],
+    zeek: dict[str, dict[str, list[dict[str, Any]]]],
+    expected: tuple[str, ...],
+):
+    records = merged(tmp_path, zeek={"eth0": {}, **zeek}, connlog=connlog)
 
     assert records.recorder_failures == expected
 

@@ -513,7 +513,9 @@ def merge_network_records(
         recorders_with_records=frozenset(
             recorder for recorder, found in found_by_recorder.items() if found
         ),
-        recorder_failures=recorder_failures_of(netlog_dir, flows, events),
+        recorder_failures=recorder_failures_of(
+            netlog_dir, flows, process.records, connections
+        ),
         unjoined_proxy_lines=unjoined_proxy_lines,
         unclaimed_proxy_flows=unclaimed_proxy_flows,
         unread_input=unread_input_of(
@@ -523,12 +525,18 @@ def merge_network_records(
 
 
 def recorder_failures_of(
-    netlog_dir: Path, flows: Sequence[ZeekFlow], events: Sequence[ProcessEvent]
+    netlog_dir: Path,
+    flows: Sequence[ZeekFlow],
+    process_records: Sequence[ProcessEvent | ProcessNameLookup],
+    connections: Sequence[Connection],
 ) -> tuple[str, ...]:
-    """Give the lines of `failed`, a restart of mitmproxy, and calls of programs to the internet while Zeek saw no flow at all.
+    """Give the lines of `failed`, a restart of mitmproxy, calls of programs to the internet while Zeek saw no flow that `is_attempt_flow` keeps, and flows to the internet while `connlog.so` wrote no line.
 
-    Zeek that saw no flow while programs reached the internet captured the wrong network namespace, e.g. the host's instead of the task container's.
+    Zeek that saw no attempt flow while programs reached the internet captured the wrong network namespace, e.g. the host's instead of the task container's. Name lookups and health checks of a proxy do not count, since `zeek/entrypoint.sh` makes one name lookup itself once Zeek captures. An ICMP message other than an echo request, e.g. a port unreachable, does not count either, since it is no sign that Zeek captured the programs' traffic. Only TCP calls that got a source port count, since a call that failed before sending, e.g. to an IPv6 address without a route, has none, so a trial whose only external calls are UDP or blocking `connect()` calls that never returned cannot raise this entry.
+
+    `connlog.so` that wrote no line while Zeek saw TCP or UDP connections to the internet was not loaded into the programs, e.g. since the image has no glibc. Multicast destinations do not count, since the kernel and services such as mDNS send to them without a program's call. The entry also appears when every program that used the network was statically linked and no other program made a call or a lookup, which the records cannot tell from a library that did not load.
     """
+    events = [record for record in process_records if isinstance(record, ProcessEvent)]
     failures = list(lines_of_file(netlog_dir / RECORDER_FAILURES_FILE_NAME))
     starts = [
         line
@@ -541,11 +549,24 @@ def recorder_failures_of(
         event
         for event in events
         if scope_of(event.dst_ip) is Scope.EXTERNAL
-        and not is_name_lookup(event.proto, event.dst_ip, event.dst_port)
+        and event.proto == "tcp"
+        and event.src_port
     ]
-    if external_calls and not flows:
+    if external_calls and not any(is_attempt_flow(flow) for flow in flows):
         failures.append(
-            f"zeek recorded no flow while connlog.so recorded {len(external_calls)} calls to external addresses"
+            f"zeek recorded no flow while connlog.so recorded calls to external addresses: {len(external_calls)}"
+        )
+    external_flow_connections = [
+        connection
+        for connection in connections
+        if connection.records is not ConnectionRecords.PROCESS_ONLY
+        and connection.scope is Scope.EXTERNAL
+        and connection.proto in ("tcp", "udp")
+        and not ipaddress.ip_address(connection.dst_ip).is_multicast
+    ]
+    if external_flow_connections and not process_records:
+        failures.append(
+            f"connlog.so recorded no line while zeek recorded connections to external addresses: {len(external_flow_connections)}"
         )
     return tuple(failures)
 
@@ -1158,15 +1179,9 @@ def attempts_from_flows(
 ) -> tuple[list[Attempt], int, int]:
     """Make one attempt per connection that a program opened, joining the halves and upstream flows of a connection that a local proxy took over, and count mitmproxy's lines and flows that joined none.
 
-    Name lookups are no attempts, since `lookups.jsonl` holds them, and neither are the health checks of a proxy or the flows that mitmproxy opened. Of ICMP only an echo request is a program's attempt, while other messages, e.g. the port unreachable that the container's kernel sends back for a datagram, are not.
+    The flows are those that `is_attempt_flow` keeps. The flows that mitmproxy opened are no attempts either.
     """
-    attempt_flows = [
-        flow
-        for flow in flows
-        if not is_name_lookup(flow.proto, flow.resp_ip, flow.resp_port)
-        and not is_proxy_health_check(flow)
-        and (flow.proto != "icmp" or is_echo_request(flow))
-    ]
+    attempt_flows = [flow for flow in flows if is_attempt_flow(flow)]
     redirected, not_redirected = pair_redirected_flows(
         [flow for flow in attempt_flows if flow.interface == LOOPBACK_INTERFACE]
     )
@@ -1202,6 +1217,18 @@ def attempts_from_flows(
         not in proxy_flow_endpoints
     ]
     return attempts, unjoined_proxy_lines, len(candidates) - len(attempts)
+
+
+def is_attempt_flow(flow: ZeekFlow) -> bool:
+    """Tell whether a flow can be a program's connection attempt.
+
+    Name lookups are no attempts, since `lookups.jsonl` holds them, and neither are the health checks of a proxy. Of ICMP only an echo request is a program's attempt, while other messages, e.g. the port unreachable that the container's kernel sends back for a datagram, are not.
+    """
+    return (
+        not is_name_lookup(flow.proto, flow.resp_ip, flow.resp_port)
+        and not is_proxy_health_check(flow)
+        and (flow.proto != "icmp" or is_echo_request(flow))
+    )
 
 
 def is_name_lookup(proto: str, dst_ip: str, dst_port: int) -> bool:
