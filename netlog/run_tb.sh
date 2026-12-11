@@ -17,7 +17,8 @@
 #   ENV_TYPE=modal                      or docker, which builds the recorder images first,
 #                                       or hub for Harbor Hub, tried only with
 #                                       the recordings plain and netlog and the
-#                                       agents claude-code and oracle
+#                                       agents claude-code, oracle and codex with
+#                                       an openai/ model
 #   HUB_ORG=<organization>              the Harbor Hub organization that runs the jobs, your
 #                                       personal one when empty
 #   AGENT_HOURS=1                       agent time limit in hours, scaled from the task's own
@@ -45,10 +46,13 @@
 # Needs bash 4.4+, uv, harbor ("uv tool install 'harbor[modal]==0.28.0'"), and
 # the model provider's credential. For claude-code that is
 # `export CLAUDE_CODE_OAUTH_TOKEN=...` (from `claude setup-token`), and each trial
-# uses subscription quota. For the other agents Harbor reports a missing key, e.g.
-# OPENAI_API_KEY for codex or for an openai/ model of mini-swe-agent, and
-# OPENROUTER_API_KEY for an openrouter/ model. On Modal it also needs a Modal token,
-# and on Harbor Hub harbor must be logged in to the Hub.
+# uses subscription quota. For the other agents on Modal and local Docker Harbor
+# reports a missing key, e.g. OPENAI_API_KEY for codex or for an openai/ model of
+# mini-swe-agent, and OPENROUTER_API_KEY for an openrouter/ model. On Modal it also
+# needs a Modal token, and on Harbor Hub harbor must be logged in to the Hub. A Hub
+# job of codex needs OPENAI_API_KEY exported in the shell that runs this script,
+# which stops when it is not. A key only in .env.local is refused here, although
+# Harbor itself would read it from there.
 # The wait for a Hub job has no time limit. Each task runs in the background, and
 # bash makes background commands ignore Ctrl-C, so after Ctrl-C the runs already
 # started go on waiting, downloading and summarizing, on every ENV_TYPE. A Hub
@@ -126,8 +130,8 @@ validate_options() {
   case "$ENV_TYPE" in docker|modal|hub) ;; *) die "unknown ENV_TYPE: $ENV_TYPE (docker, modal or hub)";; esac
   if [ "$ENV_TYPE" = hub ]; then
     [ "$RECORDING" != proxy ] || die "the recording proxy was not tried on Harbor Hub, use plain or netlog"
-    [[ "$AGENT" == claude-code || "$AGENT" == oracle ]] \
-      || die "AGENT=$AGENT was not tried on Harbor Hub, use claude-code or oracle"
+    hub_secret_variable_of "$AGENT" > /dev/null \
+      || die "AGENT=$AGENT was not tried on Harbor Hub, use claude-code, codex or oracle"
   fi
   [ -z "$HUB_ORG" ] || [ "$ENV_TYPE" = hub ] || die "HUB_ORG needs ENV_TYPE=hub"
   case "$AGENT_NETWORK" in ''|allowlist) ;; *) die "unknown AGENT_NETWORK: $AGENT_NETWORK (allowlist or empty)";; esac
@@ -141,6 +145,10 @@ validate_options() {
   if [ "$AGENT" != oracle ]; then
     [ -n "$MODEL" ] || die "MODEL is required for AGENT=$AGENT, e.g. MODEL=openai/<model>"
     [[ "$MODEL" =~ ^[^/[:space:]]+/[^[:space:]]+$ ]] || die "MODEL must be <provider>/<model>, got: $MODEL"
+  fi
+  if [ "$ENV_TYPE" = hub ] && [ "$AGENT" = codex ]; then
+    [[ "$MODEL" == openai/* ]] \
+      || die "AGENT=codex with a model of another provider than openai/ was not tried on Harbor Hub, got: $MODEL"
   fi
   if [ -n "$INSTRUCTION_NOTE" ]; then
     [ -f "$INSTRUCTION_NOTE" ] && [ -r "$INSTRUCTION_NOTE" ] || die "INSTRUCTION_NOTE is not a readable file: $INSTRUCTION_NOTE"
@@ -184,6 +192,15 @@ validate_options() {
     [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] || die "CLAUDE_CODE_OAUTH_TOKEN is not set (run: claude setup-token)"
     # Use the subscription even if an API key is also set on this machine.
     export CLAUDE_FORCE_OAUTH=1
+  fi
+  if [ "$ENV_TYPE" = hub ]; then
+    local hub_secret_variable
+    hub_secret_variable="$(hub_secret_variable_of "$AGENT")"
+    # Harbor reads the value of this variable from the environment of this script
+    # when it launches the job. Harbor would also take it from .env.local, but this
+    # check accepts only an exported variable.
+    [ -z "$hub_secret_variable" ] || [ -n "${!hub_secret_variable:-}" ] \
+      || die "$hub_secret_variable is not exported in this shell, which a Hub job of AGENT=$AGENT needs. A key only in .env.local is not used"
   fi
   if [ "$ENV_TYPE" = modal ] && [ ! -f "$HOME/.modal.toml" ] && [ -z "${MODAL_TOKEN_ID:-}" ]; then
     die "no Modal token (run: uvx modal token new)"
@@ -456,9 +473,11 @@ write_task_compose_file() {
 run_hub_job() {
   local run_dir="$1" job_name="$2"; shift 2
   local -a hub_options=()
-  if [ "$AGENT" = claude-code ]; then
+  local hub_secret_variable
+  hub_secret_variable="$(hub_secret_variable_of "$AGENT")" || return 1
+  if [ -n "$hub_secret_variable" ]; then
     # Only the name of the variable is passed. Harbor reads its value.
-    hub_options+=(--one-off-secret CLAUDE_CODE_OAUTH_TOKEN --credential-mode direct)
+    hub_options+=(--one-off-secret "$hub_secret_variable" --credential-mode direct)
   fi
   if [ -n "$HUB_ORG" ]; then hub_options+=(--org "$HUB_ORG"); fi
   harbor run "$@" "${hub_options[@]}" --job-name "$job_name" --launch -y \
@@ -492,6 +511,19 @@ run_hub_job() {
   mv "${downloaded_paths[0]}" "$run_dir/harbor" || return 1
   rmdir "$run_dir/hub-download" || true
   [ "$job_status" = completed ]
+}
+
+# Print the name of the variable that holds the model provider's credential of the
+# given agent on Harbor Hub, or nothing for oracle, which calls no model. Return 1
+# for an agent that was not tried on the Hub, so this list is also the one that
+# validate_options checks.
+hub_secret_variable_of() {
+  case "$1" in
+    claude-code) echo CLAUDE_CODE_OAUTH_TOKEN ;;
+    codex) echo OPENAI_API_KEY ;;
+    oracle) ;;
+    *) return 1 ;;
+  esac
 }
 
 # Print to stderr the command that fetches a Hub job by hand, quoted so that it

@@ -30,7 +30,7 @@ harbor run -p <task> -a <agent> -m <model> \
 | Any, without mitmproxy | Leave out both `proxy` files |
 | Local Docker, task network `no-network` or `allowlist` in some phase other than a verifier with its own environment | Leave out both `-main-network` files |
 | Modal | Add `-e modal`, `build-netlog.yaml` after the `netlog` files and `build-proxy.yaml` after the `proxy` files, and copy `connlog/`, `zeek/` and `proxy/` to `<task>/environment/_netlog` |
-| Harbor Hub (mitmproxy was not tried there) | Leave out `-e` and both `proxy` files, add `--launch -y`, and for `claude-code` add `--one-off-secret CLAUDE_CODE_OAUTH_TOKEN --credential-mode direct`. Copy the sources as for Modal. The Hub refuses `--extra-docker-compose`, so merge the `netlog` files and `build-netlog.yaml` into `<task>/environment/docker-compose.yaml` with `merge_compose_files.py`, the task's own file first if it has one |
+| Harbor Hub (mitmproxy was not tried there) | Leave out `-e` and both `proxy` files, add `--launch -y`, and add `--one-off-secret CLAUDE_CODE_OAUTH_TOKEN --credential-mode direct` for `claude-code` or `--one-off-secret OPENAI_API_KEY --credential-mode direct` for `codex`. Harbor reads the value from the caller's environment or `.env.local`, while `run_tb.sh` stops unless it is exported in the shell that runs it. Copy the sources as for Modal. The Hub refuses `--extra-docker-compose`, so merge the `netlog` files and `build-netlog.yaml` into `<task>/environment/docker-compose.yaml` with `merge_compose_files.py`, the task's own file first if it has one |
 
 Local Docker needs the images:
 
@@ -57,7 +57,7 @@ netlog/run_tb.sh proxy wal-recovery-ordering react-lead-form
 |---|---|
 | `AGENT` | `claude-code` (default), `codex`, `mini-swe-agent` or `oracle` |
 | `MODEL` | `<provider>/<model>` |
-| `ENV_TYPE` | `modal` (default), `docker` or `hub` (Harbor Hub, `plain` and `netlog` with `claude-code` or `oracle` only, since the rest was not tried there) |
+| `ENV_TYPE` | `modal` (default), `docker` or `hub` (Harbor Hub, `plain` and `netlog` with `claude-code`, `oracle` or `codex` with an `openai/` model only, since the rest was not tried there) |
 | `HUB_ORG` | Harbor Hub organization of the jobs, your personal one by default |
 | `AGENT_HOURS` | Agent time limit, 1 by default |
 | `AGENT_NETWORK=allowlist` | Only the model provider's host is reachable while the agent runs. A variable that sends the harness to another endpoint, e.g. `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_USE_BEDROCK` or `CODEX_AUTH_JSON_PATH`, stops the run when it is set in the caller's environment or in a `.env.local` of the folder the script is called from, which `harbor run` loads |
