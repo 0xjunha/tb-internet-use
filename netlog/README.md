@@ -83,7 +83,7 @@ Fields are commented at `ConnectionSummary` in `summarize.py`, columns at `Inter
 | | `tool`, `setup` | A program the harness started, a program that started before it |
 | | `other`, `unknown` | A program with no tie to it, no program on record |
 | `host_source` | `tls-sni`, `http-host` | The name was read from the connection |
-| | `dns-log`, `process-lookup-guess` | A guess from the latest lookup that answered with the address |
+| | `dns-log`, `process-lookup-guess` | A guess from the latest lookup that answered with the address. A name reached through an SRV lookup is given as the name that was asked for |
 | `result` | `connected` | The TCP handshake completed |
 | | `reset_without_reply` | Accepted, then reset with nothing sent back |
 | | `refused`, `no_answer` | Refused, no reply |

@@ -34,10 +34,16 @@ LOOPBACK_INTERFACE = "lo"
 # Docker's embedded resolver, which a container reaches on a rewritten port.
 DOCKER_RESOLVER_IP = "127.0.0.11"
 NAME_LOOKUP_PORT = 53
+# The ICMP type of an echo request, as `ping` sends, for IPv4 and IPv6. Zeek writes the type of an ICMP flow as the originator's port.
+ICMP_ECHO_REQUEST_TYPE = 8
+ICMPV6_ECHO_REQUEST_TYPE = 128
 # The name that `zeek/entrypoint.sh` looks up once to check that Zeek captures.
 RECORDER_WARMUP_NAME = "netlog-warmup.invalid"
 # The `errno` of a non-blocking `connect()` on Linux, whose handshake goes on after the call returns.
 LINUX_EINPROGRESS = 115
+# The `errno` values on Linux of a `connect()` on a socket that is already connected and one whose handshake is still going on.
+LINUX_EISCONN = 106
+LINUX_EALREADY = 114
 # Linux resends an unanswered SYN 6 times by default (`net.ipv4.tcp_syn_retries`) and gives up 127 s after the first. Zeek reports each resend after the first has timed out, so the reports of one attempt fall within this many seconds of the first.
 SYN_RESEND_SPAN_SECONDS = 130.0
 # Two records of one moment differ by up to this many seconds, e.g. the two halves of a connection that a local proxy took over, a `connect()` and the SYN it sent, or a proxy's connection and the upstream one it opened. On the 30 recorded trials of 2026-12-08 the largest difference was 82 ms.
@@ -115,6 +121,8 @@ CONNECTION_RESULT_OF_TCP_CONN_STATE = {
 }
 # Zeek's TCP endpoint states in `conn_progress.log`, see `TCP_SYN_SENT` and the others in Zeek's `init-bare.zeek`.
 TCP_INACTIVE, TCP_SYN_SENT, TCP_ESTABLISHED, TCP_CLOSED = "0", "1", "4", "5"
+# The state of an endpoint whose traffic began without a SYN that Zeek saw.
+TCP_PARTIAL = "3"
 
 
 class Origin(StrEnum):
@@ -139,9 +147,9 @@ class HostSource(StrEnum):
     TLS_SERVER_NAME = "tls-sni"
     # The `Host` header of a request in `http.log`.
     HTTP_HOST = "http-host"
-    # The latest lookup in `dns.log` that answered with the address before the connection began. A guess, since several names can share an address.
+    # The latest lookup in `dns.log` that answered with the address before the connection began. A guess, since several names can share an address. A name reached through an SRV lookup is given as the name that was asked for, see `name_asked_for`.
     ZEEK_NAME_LOOKUP = "dns-log"
-    # The latest libc lookup of the same program in `connlog.jsonl` that answered with the address before the call. A guess, since the program may have looked up several names with that address.
+    # The latest libc lookup of the same program in `connlog.jsonl` that answered with the address before the call. A guess, since the program may have looked up several names with that address. A name reached through an SRV lookup is given as the name that was asked for, see `name_asked_for`.
     PROCESS_NAME_LOOKUP = "process-lookup-guess"
 
 
@@ -310,7 +318,7 @@ class ProcessEvent:
     proto: str
     dst_ip: str
     dst_port: int
-    # None for a call that never returned, whose source port `connlog.so` could not know.
+    # None for a call that never returned. Its `connect_start` line holds the source port before the call, which is 0 unless the program bound the socket, and is not read.
     src_port: int | None
     # None for a call that never returned.
     return_code: int | None
@@ -325,6 +333,10 @@ class ProcessEvent:
     @property
     def start_ts(self) -> float:
         return self.ts if self.ts_start is None else self.ts_start
+
+
+# The pid, process start, protocol, source port, destination address and destination port of a call, see `socket_key_of`.
+SocketKey = tuple[int, float | None, str, int, str, int]
 
 
 @dataclass(frozen=True)
@@ -610,7 +622,7 @@ def read_interface_records(
 ) -> tuple[list[ZeekFlow], list[ZeekDnsLine], UnreadInput]:
     """Read the flows and DNS lines of one interface, and report a missing `conn.log` and the lines of each log that could not be read.
 
-    Zeek writes `conn.log` from the start, while e.g. `ssl.log` appears only when there was TLS, so only a missing `conn.log` is a gap.
+    Zeek creates each log with its first line, so an interface without traffic has no `conn.log` either. A missing `conn.log` is still reported, since it can also be a gap, while a missing `ssl.log`, for example, means only that there was no TLS.
     """
     interface = interface_dir.name
     ssl_lines, ssl_unreadable = records_from_lines(
@@ -797,7 +809,7 @@ def flows_without_resent_attempts(flows: Sequence[ZeekFlow]) -> list[ZeekFlow]:
 def flows_with_continuations_joined(flows: Sequence[ZeekFlow]) -> list[ZeekFlow]:
     """Join to each TCP flow the later flows of the same addresses and ports without a SYN, which Zeek opened for later packets of the same connection.
 
-    Zeek forgets a TCP connection that stayed idle for `tcp_inactivity_timeout`, 5 min in Zeek 9.0.2 (`init-bare.zeek`), or that had closed, so its next packets make a flow of their own, e.g. the closing FIN of a connection to an API that was idle for 5 min. A new connection from the same port starts with a SYN. A flow only in `conn_open.log` has no `history` and stays apart.
+    Zeek forgets a TCP connection that stayed idle for `tcp_inactivity_timeout`, 5 min in Zeek 9.0.2 (`init-bare.zeek`), or that had closed, so its next packets make a flow of their own, e.g. the closing FIN of a connection to an API that was idle for 5 min. A new connection from the same port starts with a SYN. A flow only in `conn_open.log` has no `history`, so it is a continuation when either endpoint of its last progress line is `TCP_PARTIAL`, and stays apart otherwise.
     """
     kept: list[ZeekFlow] = []
     index_by_endpoints: dict[tuple[str, frozenset[tuple[str, int]]], int] = {}
@@ -816,11 +828,13 @@ def flows_with_continuations_joined(flows: Sequence[ZeekFlow]) -> list[ZeekFlow]
 
 
 def is_continuation(flow: ZeekFlow) -> bool:
-    return (
-        flow.proto == "tcp"
-        and flow.history is not None
-        and not ZEEK_HISTORY_SYN_LETTERS & set(flow.history)
-    )
+    if flow.proto != "tcp":
+        return False
+    if flow.history is None:
+        return flow.progress_state is not None and TCP_PARTIAL in (
+            flow.progress_state.split("/")
+        )
+    return not ZEEK_HISTORY_SYN_LETTERS & set(flow.history)
 
 
 def flow_joined_with(first: ZeekFlow, later: ZeekFlow) -> ZeekFlow:
@@ -964,21 +978,54 @@ def events_with_start_lines_paired(
     """Drop the `connect_start` line of each blocking `connect()` that returned, and keep a start line without a return as a call that never returned.
 
     A `connect` line that returned `EINPROGRESS` was non-blocking and has no start line. Another `connect` takes the oldest pending start line of the same program and destination written between its `ts_start` and its return, or without a `ts_start`, as older `connlog.so` wrote, the oldest one. The window keeps a non-blocking `connect()` that returned at once, e.g. to a local port, from taking the start of another thread's blocking call.
+
+    A program may call `connect()` again on a non-blocking socket to learn whether its handshake finished, which returns 0 or an error such as `EISCONN`. Such a later `connect` line with the key of `socket_key_of` of an earlier one that returned `EINPROGRESS` is dropped, since it opened nothing. So is a blocking call on that key that returned `EISCONN` or `EALREADY`, i.e. the same socket made blocking again. Another blocking call, i.e. one with a start line, on the key is a new socket, so a later call on the key that returned at once is kept.
     """
     pending_starts: dict[tuple[int, str, int], list[ProcessEvent]] = defaultdict(list)
+    in_progress_socket_keys: set[SocketKey] = set()
     paired: list[ProcessEvent] = []
     for event in sorted(events, key=lambda event: event.ts):
         destination = (event.pid, event.dst_ip, event.dst_port)
         if event.call is ProcessCall.CONNECT_START:
             pending_starts[destination].append(event)
             continue
+        socket_key = socket_key_of(event)
         if event.call is ProcessCall.CONNECT and event.errno != LINUX_EINPROGRESS:
             start = start_line_for(event, pending_starts[destination])
+            is_in_progress = socket_key in in_progress_socket_keys
             if start is not None:
                 pending_starts[destination].remove(start)
+                if is_in_progress and event.errno in (LINUX_EISCONN, LINUX_EALREADY):
+                    continue
                 event = replace(event, ts_start=event.ts_start or start.ts)
+                in_progress_socket_keys.discard(socket_key)
+            elif is_in_progress:
+                continue
+        if (
+            event.call is ProcessCall.CONNECT
+            and event.errno == LINUX_EINPROGRESS
+            and socket_key is not None
+        ):
+            in_progress_socket_keys.add(socket_key)
         paired.append(event)
     return paired + [start for starts in pending_starts.values() for start in starts]
+
+
+def socket_key_of(event: ProcessEvent) -> SocketKey | None:
+    """Give the process, its start, the protocol, the source port and the destination of a call as the key of its socket, or None for a call without a source port, e.g. when `getsockname` failed.
+
+    The key tells apart the sockets of a program that are open at one time, since the kernel gives each its own port. It does not tell apart a socket and a later one of the same process that the kernel gives the same port to the same destination. Here a blocking call or a call that returned `EINPROGRESS` on the key starts the later socket, so only a later socket whose call returned at once, before any such call, is taken for the earlier one.
+    """
+    if not event.src_port:
+        return None
+    return (
+        event.pid,
+        event.proc_start,
+        event.proto,
+        event.src_port,
+        event.dst_ip,
+        event.dst_port,
+    )
 
 
 def start_line_for(
@@ -1111,13 +1158,14 @@ def attempts_from_flows(
 ) -> tuple[list[Attempt], int, int]:
     """Make one attempt per connection that a program opened, joining the halves and upstream flows of a connection that a local proxy took over, and count mitmproxy's lines and flows that joined none.
 
-    Name lookups are no attempts, since `lookups.jsonl` holds them, and neither are the health checks of a proxy or the flows that mitmproxy opened.
+    Name lookups are no attempts, since `lookups.jsonl` holds them, and neither are the health checks of a proxy or the flows that mitmproxy opened. Of ICMP only an echo request is a program's attempt, while other messages, e.g. the port unreachable that the container's kernel sends back for a datagram, are not.
     """
     attempt_flows = [
         flow
         for flow in flows
         if not is_name_lookup(flow.proto, flow.resp_ip, flow.resp_port)
         and not is_proxy_health_check(flow)
+        and (flow.proto != "icmp" or is_echo_request(flow))
     ]
     redirected, not_redirected = pair_redirected_flows(
         [flow for flow in attempt_flows if flow.interface == LOOPBACK_INTERFACE]
@@ -1160,6 +1208,16 @@ def is_name_lookup(proto: str, dst_ip: str, dst_port: int) -> bool:
     return dst_ip == DOCKER_RESOLVER_IP or (
         proto == "udp" and dst_port == NAME_LOOKUP_PORT
     )
+
+
+def is_echo_request(flow: ZeekFlow) -> bool:
+    """Tell whether an ICMP flow is an echo request, from the type that Zeek writes as the originator's port."""
+    echo_request_type = (
+        ICMPV6_ECHO_REQUEST_TYPE
+        if ipaddress.ip_address(flow.orig_ip).version == 6
+        else ICMP_ECHO_REQUEST_TYPE
+    )
+    return flow.orig_port == echo_request_type
 
 
 def is_proxy_health_check(flow: ZeekFlow) -> bool:
@@ -1341,7 +1399,7 @@ def attempts_with_upstream_flows(
 ) -> list[Attempt]:
     """Attach to each connection the flows that the proxy opened for it, by the proxy's source port in its lines, else by destination and time.
 
-    One connection of a program can fan out into several upstream flows, e.g. HTTP/2 from the program and HTTP/1.1 to the server.
+    One connection of a program can fan out into several upstream flows, e.g. HTTP/2 from the program and HTTP/1.1 to the server. A connection whose lines all say that the program refused the proxy's certificate got no upstream flow, so it takes none by destination and time, which would leave the flow of a connection begun a moment later without its own.
     """
     tcp_candidates = sorted(
         (candidate for candidate in candidates if candidate.proto == "tcp"),
@@ -1362,7 +1420,7 @@ def attempts_with_upstream_flows(
         named.append(flows)
     with_upstream: list[Attempt] = []
     for attempt, flows in zip(attempts, named, strict=True):
-        if not flows:
+        if not flows and not is_refused_by_program(attempt):
             guessed = flow_by_destination_and_time(
                 attempt.flow, [c for c in tcp_candidates if c.key not in claimed_keys]
             )
@@ -1370,6 +1428,16 @@ def attempts_with_upstream_flows(
             claimed_keys |= {flow.key for flow in flows}
         with_upstream.append(replace(attempt, upstream_flows=tuple(flows)))
     return with_upstream
+
+
+def is_refused_by_program(attempt: Attempt) -> bool:
+    """Tell whether every proxy line of a connection is a `tls_failed_client`, i.e. the program refused the proxy's certificate before the proxy connected onward.
+
+    The proxy connects onward only after the program's handshake since `proxy/entrypoint.sh` sets `connection_strategy=lazy`. Under mitmproxy's default `eager` it would connect first, and such a connection would have an upstream flow.
+    """
+    return bool(attempt.proxy_lines) and all(
+        line.kind is ProxyLineKind.TLS_FAILED_CLIENT for line in attempt.proxy_lines
+    )
 
 
 def upstream_flows_named_by_lines(
@@ -1497,13 +1565,23 @@ def connections_from(
         if not is_name_lookup(event.proto, event.dst_ip, event.dst_port)
     ]
     matches, unmatched = process_events_for(attempts, attempt_events)
+    service_hosts_by_target = names_by_answer_from(
+        (lookup.ts, service_host_of(lookup.name), answer.lower())
+        for lookup in zeek_lookups
+        if lookup.qtype == "SRV"
+        for answer in lookup.answers
+    )
     zeek_names_by_ip = names_by_answer_from(
-        (lookup.ts, lookup.name, answer)
+        (lookup.ts, name_asked_for(lookup, service_hosts_by_target), answer)
         for lookup in zeek_lookups
         for answer in lookup.answers
     )
     process_names_by_pid_and_ip = names_by_answer_from(
-        (lookup.ts, lookup.name, (lookup.pid, answer))
+        (
+            lookup.ts,
+            name_asked_for(lookup, service_hosts_by_target),
+            (lookup.pid, answer),
+        )
         for lookup in process_lookups
         for answer in lookup.answers
     )
@@ -1624,6 +1702,30 @@ def names_by_answer_from[K](
     return names
 
 
+def service_host_of(name: str) -> str:
+    """Give the host of an SRV name without its service and protocol labels, e.g. `deb.debian.org` of `_http._tcp.deb.debian.org`."""
+    labels = name.split(".")
+    if len(labels) > 2 and labels[0].startswith("_") and labels[1].startswith("_"):
+        return ".".join(labels[2:])
+    return name
+
+
+def name_asked_for(
+    lookup: ZeekNameLookup | ProcessNameLookup,
+    service_hosts_by_target: Mapping[str, Sequence[tuple[float, str]]],
+) -> str:
+    """Give the name that a program asked for, i.e. the host of the latest SRV lookup in `dns.log` at or before the lookup that answered with the looked-up name, else the looked-up name itself.
+
+    apt looks up the SRV name `_http._tcp.deb.debian.org`, gets `debian.map.fastlydns.net` and looks up that name's address, so a connection without a TLS or HTTP name would otherwise be named after the server rather than after `deb.debian.org`.
+    """
+    asked = [
+        host
+        for ts, host in service_hosts_by_target.get(lookup.name, ())
+        if ts <= lookup.ts
+    ]
+    return asked[-1] if asked else lookup.name
+
+
 def process_host_of(
     event: ProcessEvent,
     names_by_pid_and_ip: Mapping[tuple[int, str], Sequence[tuple[float, str]]],
@@ -1742,6 +1844,10 @@ def connection_result_of(attempt: Attempt) -> tuple[ConnectionResult, ZeekFlow |
 
 
 def connection_result_from_flow(flow: ZeekFlow) -> ConnectionResult:
+    """Decide the result of one flow from its Zeek state.
+
+    A flow that Zeek calls unanswered or refused while its `history` holds no SYN, e.g. `SH` with history `F` for a lone FIN, is the end of a connection whose start Zeek did not see, so its result is unknown.
+    """
     if flow.proto != "tcp":
         if flow.resp_bytes is None and flow.resp_pkts is None:
             return ConnectionResult.UNKNOWN
@@ -1754,9 +1860,16 @@ def connection_result_from_flow(flow: ZeekFlow) -> ConnectionResult:
         return connection_result_from_progress_state(flow.progress_state)
     if flow.conn_state == "RSTR" and flow.orig_bytes and not flow.resp_bytes:
         return ConnectionResult.RESET_WITHOUT_REPLY
-    return CONNECTION_RESULT_OF_TCP_CONN_STATE.get(
+    result = CONNECTION_RESULT_OF_TCP_CONN_STATE.get(
         flow.conn_state, ConnectionResult.UNKNOWN
     )
+    if (
+        result in (ConnectionResult.NO_ANSWER, ConnectionResult.REFUSED)
+        and flow.history is not None
+        and not ZEEK_HISTORY_SYN_LETTERS & set(flow.history)
+    ):
+        return ConnectionResult.UNKNOWN
+    return result
 
 
 def connection_result_from_progress_state(

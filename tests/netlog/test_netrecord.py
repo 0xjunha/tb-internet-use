@@ -163,6 +163,10 @@ CONNECTION_RESULT_CASES = [
     # Zeek did not see the start of these flows.
     ({"conn_state": "OTH", "resp_bytes": 50}, "unknown"),
     ({"conn_state": "SHR"}, "unknown"),
+    # States that would say unanswered or refused, while the history holds no SYN.
+    ({"conn_state": "SH", "history": "F"}, "unknown"),
+    ({"conn_state": "SH", "history": "SF"}, "no_answer"),
+    ({"conn_state": "REJ", "history": "Rr"}, "unknown"),
     # Flows only in `conn_open.log`, decided by their last progress line.
     ({"progress_state": "1/0"}, "no_answer"),
     ({"progress_state": "4/4"}, "connected"),
@@ -212,6 +216,32 @@ def test_a_flow_only_in_conn_open_log_without_progress_has_unknown_bytes(
         None,
         None,
     )
+
+
+def test_a_flow_in_both_conn_log_and_conn_open_log_is_one_flow(tmp_path: Path):
+    """Zeek writes a flow to `conn_open.log` when it begins and to `conn.log` when it ends."""
+    flow_line = conn_line("C1", 10.0, (CONTAINER_IP, 40000), (SERVER_IP, 443))
+
+    records = merged(
+        tmp_path, zeek={"eth0": {"conn.log": [flow_line], "conn_open.log": [flow_line]}}
+    )
+
+    (connection,) = records.connections
+    assert connection.result == "connected"
+
+
+SCOPE_CASES = [
+    ("127.0.0.1", "loopback"),
+    ("10.0.0.5", "task-internal"),
+    ("169.254.1.1", "task-internal"),
+    ("fd00::1", "task-internal"),
+    (SERVER_IP, "external"),
+]
+
+
+@pytest.mark.parametrize(("ip", "expected"), SCOPE_CASES)
+def test_a_private_or_link_local_address_is_task_internal(ip: str, expected: str):
+    assert netrecord.scope_of(ip) == expected
 
 
 # ---- Process events ----
@@ -266,6 +296,217 @@ def test_connects_of_one_program_from_one_port_at_two_times_each_match_their_flo
     records = merged(tmp_path, zeek={"eth0": {"conn.log": flows}}, connlog=calls)
 
     assert [c.records for c in records.connections] == ["both", "both"]
+
+
+def same_process_connect_line(
+    ts: float,
+    src_port: int,
+    *,
+    errno: int,
+    ev: str = "connect",
+    dst: tuple[str, int] = (SERVER_IP, 443),
+    proto: str = "tcp",
+) -> dict[str, Any]:
+    """Give a `connect` line of the program that started at 5.0, so that lines at different times come from one process."""
+    return {
+        **connect_line(ts, src_port, dst, errno=errno, ev=ev, proto=proto),
+        "proc_start": 5.0,
+    }
+
+
+def flow_at(
+    ts: float,
+    src_port: int = 40000,
+    dst: tuple[str, int] = (SERVER_IP, 443),
+    *,
+    proto: str = "tcp",
+) -> dict[str, Any]:
+    """Give a flow of the container from `src_port` to `dst`, with a uid made of its time and source port."""
+    return conn_line(
+        f"C{ts}-{src_port}", ts, (CONTAINER_IP, src_port), dst, proto=proto
+    )
+
+
+REPEATED_CONNECT_CASES = [
+    (
+        "a second call on a socket in progress, with its flow",
+        [
+            same_process_connect_line(10.0, 40000, errno=115),
+            same_process_connect_line(10.2, 40000, errno=0),
+        ],
+        [flow_at(10.0)],
+        [(10.0, "both", "connected")],
+    ),
+    (
+        "a second call on a socket in progress, without a flow",
+        [
+            same_process_connect_line(10.0, 40000, errno=115),
+            same_process_connect_line(10.2, 40000, errno=0),
+        ],
+        [],
+        [(10.0, "process-only", "no_flow_seen")],
+    ),
+    (
+        "two non-blocking calls from the same port at two times",
+        [
+            same_process_connect_line(10.0, 40000, errno=115),
+            same_process_connect_line(40.0, 40000, errno=115),
+        ],
+        [flow_at(10.0), flow_at(40.0)],
+        [(10.0, "both", "connected"), (40.0, "both", "connected")],
+    ),
+    (
+        "a blocking call that reuses the port later",
+        [
+            same_process_connect_line(10.0, 40000, errno=115),
+            same_process_connect_line(40.0, 0, errno=0, ev="connect_start"),
+            same_process_connect_line(40.1, 40000, errno=0),
+        ],
+        [flow_at(10.0), flow_at(40.0)],
+        [(10.0, "both", "connected"), (40.0, "both", "connected")],
+    ),
+    (
+        "a call that returned at once after a blocking call reused the port",
+        [
+            same_process_connect_line(10.0, 40000, errno=115),
+            same_process_connect_line(40.0, 0, errno=0, ev="connect_start"),
+            same_process_connect_line(40.1, 40000, errno=0),
+            same_process_connect_line(70.0, 40000, errno=0),
+        ],
+        [flow_at(10.0), flow_at(40.0), flow_at(70.0)],
+        [
+            (10.0, "both", "connected"),
+            (40.0, "both", "connected"),
+            (70.0, "both", "connected"),
+        ],
+    ),
+    (
+        "a call of another program from the same port",
+        [
+            same_process_connect_line(10.0, 40000, errno=115),
+            {**same_process_connect_line(40.0, 40000, errno=0), "pid": 21},
+        ],
+        [flow_at(10.0), flow_at(40.0)],
+        [(10.0, "both", "connected"), (40.0, "both", "connected")],
+    ),
+    (
+        "a call of a later process with the same pid from the same port",
+        [
+            same_process_connect_line(10.0, 40000, errno=115),
+            {**same_process_connect_line(40.0, 40000, errno=0), "proc_start": 35.0},
+        ],
+        [flow_at(10.0), flow_at(40.0)],
+        [(10.0, "both", "connected"), (40.0, "both", "connected")],
+    ),
+    (
+        "a UDP call from the port of a TCP call in progress",
+        [
+            same_process_connect_line(10.0, 40000, errno=115),
+            same_process_connect_line(40.0, 40000, errno=0, proto="udp"),
+        ],
+        [flow_at(10.0), flow_at(40.0, proto="udp")],
+        [(10.0, "both", "connected"), (40.0, "both", "answered")],
+    ),
+    (
+        "two calls without a source port",
+        [
+            same_process_connect_line(10.0, 0, errno=115),
+            same_process_connect_line(40.0, 0, errno=0),
+        ],
+        [],
+        [
+            (10.0, "process-only", "no_flow_seen"),
+            (40.0, "process-only", "no_flow_seen"),
+        ],
+    ),
+    (
+        "a blocking call on a socket in progress that is already connected",
+        [
+            same_process_connect_line(10.0, 40000, errno=115),
+            same_process_connect_line(10.1, 0, errno=0, ev="connect_start"),
+            same_process_connect_line(10.2, 40000, errno=106),
+            same_process_connect_line(10.3, 40000, errno=0),
+        ],
+        [flow_at(10.0)],
+        [(10.0, "both", "connected")],
+    ),
+    (
+        "three calls on one socket in progress",
+        [
+            same_process_connect_line(10.0, 40000, errno=115),
+            same_process_connect_line(10.2, 40000, errno=0),
+            same_process_connect_line(10.4, 40000, errno=106),
+        ],
+        [flow_at(10.0)],
+        [(10.0, "both", "connected")],
+    ),
+    (
+        "a call from another port",
+        [
+            same_process_connect_line(10.0, 40000, errno=115),
+            same_process_connect_line(10.2, 40001, errno=0),
+        ],
+        [flow_at(10.0), flow_at(10.2, 40001)],
+        [(10.0, "both", "connected"), (10.2, "both", "connected")],
+    ),
+    (
+        "a call from the same port to another address",
+        [
+            same_process_connect_line(10.0, 40000, errno=115),
+            same_process_connect_line(10.2, 40000, errno=0, dst=(OTHER_SERVER_IP, 443)),
+        ],
+        [flow_at(10.0), flow_at(10.2, dst=(OTHER_SERVER_IP, 443))],
+        [(10.0, "both", "connected"), (10.2, "both", "connected")],
+    ),
+    (
+        "a call from the same port to another port of the address",
+        [
+            same_process_connect_line(10.0, 40000, errno=115),
+            same_process_connect_line(10.2, 40000, errno=0, dst=(SERVER_IP, 80)),
+        ],
+        [flow_at(10.0), flow_at(10.2, dst=(SERVER_IP, 80))],
+        [(10.0, "both", "connected"), (10.2, "both", "connected")],
+    ),
+    (
+        "a blocking call from another port between two calls on a socket in progress",
+        [
+            same_process_connect_line(10.0, 40000, errno=115),
+            same_process_connect_line(10.1, 0, errno=0, ev="connect_start"),
+            same_process_connect_line(10.2, 40001, errno=0),
+            same_process_connect_line(10.3, 40000, errno=0),
+        ],
+        [flow_at(10.0), flow_at(10.1, 40001)],
+        [(10.0, "both", "connected"), (10.1, "both", "connected")],
+    ),
+    (
+        "two calls that failed before sending, without a source port",
+        [
+            same_process_connect_line(10.0, 0, errno=101),
+            same_process_connect_line(10.2, 0, errno=101),
+        ],
+        [],
+        [
+            (10.0, "process-only", "rejected_locally"),
+            (10.2, "process-only", "rejected_locally"),
+        ],
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("calls", "flows", "expected"),
+    [case[1:] for case in REPEATED_CONNECT_CASES],
+    ids=[case[0] for case in REPEATED_CONNECT_CASES],
+)
+def test_a_connect_repeated_on_a_socket_in_progress_is_not_a_connection_of_its_own(
+    tmp_path: Path,
+    calls: list[dict[str, Any]],
+    flows: list[dict[str, Any]],
+    expected: list[tuple[float, str, str]],
+):
+    records = merged(tmp_path, zeek={"eth0": {"conn.log": flows}}, connlog=calls)
+
+    assert [(c.ts, c.records, c.result) for c in records.connections] == expected
 
 
 def test_name_lookups_and_udp_connects_without_a_flow_make_no_connection(
@@ -652,6 +893,81 @@ def test_a_host_from_dns_log_is_marked_ambiguous_when_several_names_answered(
     )
 
 
+SRV_LOOKUP = {
+    "ts": 4.0,
+    "id.orig_p": 33000,
+    "trans_id": 1,
+    "query": "_http._tcp.deb.debian.org",
+    "qtype_name": "SRV",
+    "answers": ["debian.map.fastlydns.net"],
+}
+SRV_LOOKUP_CASES = [
+    pytest.param({}, "deb.debian.org", id="an SRV lookup before"),
+    pytest.param(None, "debian.map.fastlydns.net", id="no SRV lookup"),
+    pytest.param({"ts": 6.0}, "debian.map.fastlydns.net", id="an SRV lookup after"),
+    pytest.param(
+        {"qtype_name": "CNAME"},
+        "debian.map.fastlydns.net",
+        id="another lookup that answers with the name",
+    ),
+]
+
+
+@pytest.mark.parametrize(("srv_lookup_change", "expected"), SRV_LOOKUP_CASES)
+def test_a_name_reached_through_an_srv_lookup_is_given_as_the_name_asked_for(
+    tmp_path: Path, srv_lookup_change: dict[str, Any] | None, expected: str
+):
+    """apt looks up the SRV name of its mirror and then the address of the server it got, and a refused connection carries no `Host` header."""
+    address_lookup = {
+        "ts": 5.0,
+        "id.orig_p": 33001,
+        "trans_id": 2,
+        "query": "debian.map.fastlydns.net",
+        "qtype_name": "A",
+        "answers": [SERVER_IP],
+    }
+    dns = [address_lookup]
+    if srv_lookup_change is not None:
+        dns.append({**SRV_LOOKUP, **srv_lookup_change})
+    refused = conn_line(
+        "C1", 10.0, (CONTAINER_IP, 40000), (SERVER_IP, 80), state="REJ", history="Sr"
+    )
+
+    records = merged(tmp_path, zeek={"eth0": {"conn.log": [refused], "dns.log": dns}})
+
+    (connection,) = records.connections
+    assert (connection.host, connection.host_source) == (expected, "dns-log")
+
+
+def test_a_name_reached_through_an_srv_lookup_names_a_call_by_the_program_s_lookup(
+    tmp_path: Path,
+):
+    """A call that failed before sending has no flow, so its name comes from the program's own lookup in `connlog.jsonl`."""
+    resolve = {
+        "ts": 5.0,
+        "pid": 20,
+        "ev": "resolve",
+        "api": "getaddrinfo",
+        "name": "debian.map.fastlydns.net",
+        "rc": 0,
+        "addrs": [SERVER_IP],
+        "exe": "/usr/bin/apt",
+    }
+    call = connect_line(10.0, 0, (SERVER_IP, 80), errno=101)
+
+    records = merged(
+        tmp_path,
+        zeek={"eth0": {"dns.log": [SRV_LOOKUP]}},
+        connlog=[resolve, call],
+    )
+
+    (connection,) = records.connections
+    assert (connection.host, connection.host_source) == (
+        "deb.debian.org",
+        "process-lookup-guess",
+    )
+
+
 def test_a_host_header_with_a_port_gives_the_name_without_it(tmp_path: Path):
     flows = [conn_line("C1", 10.0, (CONTAINER_IP, 40000), (SERVER_IP, 8080))]
     http = [{"ts": 10.1, "uid": "C1", "method": "GET", "host": "Example.org:8080"}]
@@ -675,6 +991,29 @@ def test_an_icmp_flow_stays_a_flow_only_connection_without_a_port(tmp_path: Path
         None,
         "answered",
     )
+
+
+ICMP_MESSAGE_CASES = [
+    # e.g. the port unreachable that the kernel sends back for a datagram
+    ("IPv4 port unreachable", (CONTAINER_IP, 3), (SERVER_IP, 3), 0),
+    ("IPv6 echo request", ("2001:db8::2", 128), ("2001:db8::1", 129), 1),
+    ("IPv6 neighbor solicitation", ("2001:db8::2", 135), ("2001:db8::1", 136), 0),
+]
+
+
+@pytest.mark.parametrize(
+    ("orig", "resp", "expected_count"),
+    [case[1:] for case in ICMP_MESSAGE_CASES],
+    ids=[case[0] for case in ICMP_MESSAGE_CASES],
+)
+def test_only_an_icmp_echo_request_is_a_connection(
+    tmp_path: Path, orig: tuple[str, int], resp: tuple[str, int], expected_count: int
+):
+    icmp = conn_line("C1", 10.0, orig, resp, proto="icmp", state="OTH")
+
+    records = merged(tmp_path, zeek={"eth0": {"conn.log": [icmp]}}, connlog=[])
+
+    assert len(records.connections) == expected_count
 
 
 # ---- Lookups ----
@@ -818,6 +1157,56 @@ def test_a_direct_flow_that_zeek_split_after_idling_is_one_connection(
     )
 
 
+@pytest.mark.parametrize(
+    ("progress_state", "expected"),
+    [
+        ("3/3", [("connected", 107, 230)]),
+        ("3/5", [("connected", 107, 230)]),
+        ("5/3", [("connected", 107, 230)]),
+        ("4/4", [("connected", 100, 200), ("connected", 7, 30)]),
+        (None, [("connected", 100, 200), ("unknown", None, None)]),
+    ],
+)
+def test_a_later_flow_only_in_conn_open_log_joins_the_earlier_one_when_zeek_saw_no_syn(
+    tmp_path: Path,
+    progress_state: str | None,
+    expected: list[tuple[str, int | None, int | None]],
+):
+    """Zeek forgot an idle connection and still tracked its later packets when the trial ended, so the later flow has no line in `conn.log`."""
+    first = conn_line(
+        "C1", 0.0, (CONTAINER_IP, 40000), (SERVER_IP, 443), state="S1", history="ShADad"
+    )
+    later = conn_line("C2", 400.0, (CONTAINER_IP, 40000), (SERVER_IP, 443))
+    progress = (
+        [
+            {
+                "uid": "C2",
+                "ts": 405.0,
+                "orig_bytes": 7,
+                "resp_bytes": 30,
+                "state": progress_state,
+            }
+        ]
+        if progress_state
+        else []
+    )
+
+    records = merged(
+        tmp_path,
+        zeek={
+            "eth0": {
+                "conn.log": [first],
+                "conn_open.log": [later],
+                "conn_progress.log": progress,
+            }
+        },
+    )
+
+    assert [
+        (c.result, c.bytes_out, c.bytes_in) for c in records.connections
+    ] == expected
+
+
 def test_a_flow_with_a_syn_from_a_port_used_before_is_a_connection_of_its_own(
     tmp_path: Path,
 ):
@@ -914,6 +1303,67 @@ def test_a_flow_to_the_proxy_only_in_conn_open_log_still_joins_its_connection(
 
     (connection,) = records.connections
     assert (connection.result, connection.bytes_out) == ("proxy_tls_failed", None)
+
+
+def test_a_connection_whose_program_refused_the_proxy_certificate_takes_no_upstream_flow(
+    tmp_path: Path,
+):
+    """The program refused the certificate on its first connection and opened a second one a few ms later, which mitmproxy passed on unread."""
+    halves = [
+        {**flow_line, "uid": flow_line["uid"] + str(port)}
+        for ts, port in ((10.0, 40000), (10.004, 40001))
+        for flow_line in proxied_flows(port, port, ts)
+    ]
+    upstream = conn_line(
+        "E1", 10.01, (CONTAINER_IP, 50000), (SERVER_IP, 443), resp_bytes=6000
+    )
+    lines = [
+        proxy_line(10.5, "tls_failed_client", 40000, proxy_src_port=None),
+        proxy_line(11.0, "tls_passthrough", 40001, proxy_src_port=None),
+    ]
+
+    records = merged(
+        tmp_path,
+        zeek={"lo": {"conn.log": halves}, "eth0": {"conn.log": [upstream]}},
+        mitm=lines,
+    )
+
+    assert [(c.ts, c.result, c.bytes_in) for c in records.connections] == [
+        (10.0, "proxy_tls_failed", 0),
+        (10.004, "connected", 6000),
+    ]
+
+
+PROGRAM_REFUSAL_CASES = [
+    pytest.param(
+        [
+            proxy_line(10.5, "tls_failed_client", 40000, proxy_src_port=None),
+            proxy_line(10.6, "tls_passthrough", 40000, proxy_src_port=None),
+        ],
+        id="a refusal and another line",
+    ),
+    pytest.param([], id="no proxy line"),
+]
+
+
+@pytest.mark.parametrize("lines", PROGRAM_REFUSAL_CASES)
+def test_a_connection_not_refused_by_its_program_takes_an_upstream_flow_by_destination_and_time(
+    tmp_path: Path, lines: list[dict[str, Any]]
+):
+    upstream = conn_line(
+        "E1", 10.01, (CONTAINER_IP, 50000), (SERVER_IP, 443), resp_bytes=6000
+    )
+
+    records = merged(
+        tmp_path,
+        zeek={
+            "lo": {"conn.log": proxied_flows(40000, 40000, 10.0)},
+            "eth0": {"conn.log": [upstream]},
+        },
+        mitm=lines,
+    )
+
+    assert [c.bytes_in for c in records.connections] == [6000]
 
 
 def test_a_proxy_line_without_a_connection_and_the_flow_it_opened_are_counted_not_kept(

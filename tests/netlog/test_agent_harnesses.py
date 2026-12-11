@@ -14,6 +14,8 @@ RUN_TB_SCRIPT = Path(__file__).parents[2] / "netlog" / "run_tb.sh"
 PROCESS_PATTERN_CASES = [
     ("claude-code", "/usr/local/bin/claude --verbose --print -- task", True),
     ("claude-code", "bash -c claude --print", False),
+    # the installer binary of Claude Code, whose name starts with `claude-`
+    ("claude-code", "/tmp/claude-2.1.0-linux-x64 install", False),
     ("codex", "node /root/.nvm/versions/node/v22.1.0/bin/codex exec --json -- -", True),
     (
         "codex",
