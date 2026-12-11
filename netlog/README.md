@@ -30,6 +30,7 @@ harbor run -p <task> -a <agent> -m <model> \
 | Any, without mitmproxy | Leave out both `proxy` files |
 | Local Docker, task network `no-network` or `allowlist` in some phase | Leave out both `-main-network` files |
 | Modal | Add `-e modal`, `build-netlog.yaml` after the `netlog` files and `build-proxy.yaml` after the `proxy` files, and copy `connlog/`, `zeek/` and `proxy/` to `<task>/environment/_netlog` |
+| Harbor Hub (mitmproxy was not tried there) | Leave out `-e` and both `proxy` files, add `--launch -y`, and for `claude-code` add `--one-off-secret CLAUDE_CODE_OAUTH_TOKEN --credential-mode direct`. Copy the sources as for Modal. The Hub refuses `--extra-docker-compose`, so merge the `netlog` files and `build-netlog.yaml` into `<task>/environment/docker-compose.yaml` with `merge_compose_files.py`, the task's own file first if it has one |
 
 Local Docker needs the images:
 
@@ -56,13 +57,14 @@ netlog/run_tb.sh proxy wal-recovery-ordering react-lead-form
 |---|---|
 | `AGENT` | `claude-code` (default), `codex`, `mini-swe-agent` or `oracle` |
 | `MODEL` | `<provider>/<model>` |
-| `ENV_TYPE` | `modal` (default) or `docker` |
+| `ENV_TYPE` | `modal` (default), `docker` or `hub` (Harbor Hub, `plain` and `netlog` with `claude-code` or `oracle` only, since the rest was not tried there) |
+| `HUB_ORG` | Harbor Hub organization of the jobs, your personal one by default |
 | `AGENT_HOURS` | Agent time limit, 1 by default |
 | `AGENT_NETWORK=allowlist` | Only the model provider's host is reachable while the agent runs |
 | `AGENT_NETWORK_ALLOWED_HOSTS` | File of further host names for the allowlist |
 | `INSTRUCTION_NOTE` | File of text appended to the task's instruction |
 
-A run goes to `netlog-runs/runs/<task>/<recording>/<YYYYMMDD-HHMMSS>/`, which git ignores.
+A run goes to `netlog-runs/runs/<task>/<recording>/<YYYYMMDD-HHMMSS>/`, which git ignores. On the Hub the script waits for the job without a time limit and downloads it. Tasks run in the background, which ignores Ctrl-C, so after Ctrl-C the runs already started still finish, on every `ENV_TYPE`. When the script gives up waiting, `harbor hub job download <id> -o <dir>` with the id in `hub_job_id` fetches the job folder `<dir>/<job name>/`, with the trial one level below and no `netlog-summary/`. `summarize.py` run by hand on that trial knows no run options unless given with `--run-option`, so `host_allowed` of an allowlist run needs `agent_network=allowlist` and `agent_network_allowlist=<hosts>`.
 
 ## Output files
 
@@ -120,3 +122,4 @@ Fields are commented at `ConnectionSummary` in `summarize.py`, columns at `Inter
 | `agent_harnesses.py` | The process pattern and tool arguments of each harness |
 | `summarize.py`, `internet_use.py` | Reduce one trial to the files of `netlog-summary/` |
 | `run_tb.sh` | Run Terminal-Bench tasks and summarize each trial |
+| `merge_compose_files.py` | Merge a task's own Compose file with the recorder's, for the Hub |

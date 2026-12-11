@@ -1,9 +1,15 @@
 # Builds the Zeek image inside the sandbox, for runners that cannot see
-# images built on your machine (Modal). Copy this repository's netlog/ folder
-# to <task>/environment/_netlog first. Harbor uploads it to /harbor/environment.
+# images built on your machine (Modal, Harbor Hub). Copy this repository's
+# netlog/ folder to <task>/environment/_netlog first. Harbor uploads it to
+# /harbor/environment. Both services name the build, since Harbor Hub pulls
+# the image of a service without one.
 # Pass after netlog.yaml and netlog-main-network.yaml.
 services:
   connlog-init:
+    build:
+      context: /harbor/environment/_netlog
+      dockerfile: zeek/Dockerfile
+  netlog:
     build:
       context: /harbor/environment/_netlog
       dockerfile: zeek/Dockerfile

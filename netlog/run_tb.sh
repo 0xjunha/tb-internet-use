@@ -14,7 +14,12 @@
 #                                       are those of netlog/agent_harnesses.py.
 #   MODEL=<provider>/<model>            anthropic/claude-sonnet-5-5 by default for
 #                                       claude-code, required for codex and mini-swe-agent
-#   ENV_TYPE=modal                      or docker, which builds the recorder images first
+#   ENV_TYPE=modal                      or docker, which builds the recorder images first,
+#                                       or hub for Harbor Hub, tried only with
+#                                       the recordings plain and netlog and the
+#                                       agents claude-code and oracle
+#   HUB_ORG=<organization>              the Harbor Hub organization that runs the jobs, your
+#                                       personal one when empty
 #   AGENT_HOURS=1                       agent time limit in hours, scaled from the task's own
 #   LABEL=<word>                        appended to the recording in the run folder, e.g. proxy-note
 #   AGENT_NETWORK=allowlist             while the agent runs, only the model provider's host
@@ -35,9 +40,16 @@
 # `export CLAUDE_CODE_OAUTH_TOKEN=...` (from `claude setup-token`), and each trial
 # uses subscription quota. For the other agents Harbor reports a missing key, e.g.
 # OPENAI_API_KEY for codex or for an openai/ model of mini-swe-agent, and
-# OPENROUTER_API_KEY for an openrouter/ model. On Modal it also needs a Modal token.
-# The exit status is 1 when any task failed: Harbor failed, the summary failed,
-# or the summary shows an exception, an unreadable result or a failed recorder.
+# OPENROUTER_API_KEY for an openrouter/ model. On Modal it also needs a Modal token,
+# and on Harbor Hub harbor must be logged in to the Hub.
+# The wait for a Hub job has no time limit. Each task runs in the background, and
+# bash makes background commands ignore Ctrl-C, so after Ctrl-C the runs already
+# started go on waiting, downloading and summarizing, on every ENV_TYPE. A Hub
+# job also goes on when its run is killed, and `harbor hub job download <id>
+# -o <dir>` fetches it with the id in hub_job_id of the run folder.
+# The exit status is 1 when any task failed: Harbor or the Hub job failed, the
+# summary failed, or the summary shows an exception, an unreadable result or a
+# failed recorder.
 set -euo pipefail
 if [ "${BASH_VERSINFO[0]}" -lt 4 ] || { [ "${BASH_VERSINFO[0]}" -eq 4 ] && [ "${BASH_VERSINFO[1]}" -lt 4 ]; }; then
   echo "run_tb.sh: needs bash 4.4 or later for wait -n and inherit_errexit, found $BASH_VERSION" >&2
@@ -56,6 +68,13 @@ export HARBOR_TELEMETRY=off
 AGENT="${AGENT:-claude-code}"
 MODEL="${MODEL:-}"
 ENV_TYPE="${ENV_TYPE:-modal}"
+HUB_ORG="${HUB_ORG:-}"
+# Seconds between two asks of `harbor hub job status` while a Hub job runs.
+HUB_POLL_SECONDS=60
+# Failed asks in a row after which the wait for a Hub job gives up. A single
+# failure can be a network blip during a wait of an hour or more, which should
+# not end a run whose job goes on.
+MAX_FAILED_HUB_STATUS_CALLS_IN_A_ROW=3
 AGENT_HOURS="${AGENT_HOURS:-1}"
 LABEL="${LABEL:-}"
 AGENT_NETWORK="${AGENT_NETWORK:-}"
@@ -91,7 +110,13 @@ validate_options() {
   case "$RECORDING" in plain|netlog|proxy) ;; *) die "unknown recording: $RECORDING (plain, netlog or proxy)";; esac
   # The harnesses of netlog/agent_harnesses.py, which a test keeps equal to this list.
   case "$AGENT" in claude-code|codex|mini-swe-agent|oracle) ;; *) die "unknown AGENT: $AGENT, see the header of run_tb.sh";; esac
-  case "$ENV_TYPE" in docker|modal) ;; *) die "unknown ENV_TYPE: $ENV_TYPE (docker or modal)";; esac
+  case "$ENV_TYPE" in docker|modal|hub) ;; *) die "unknown ENV_TYPE: $ENV_TYPE (docker, modal or hub)";; esac
+  if [ "$ENV_TYPE" = hub ]; then
+    [ "$RECORDING" != proxy ] || die "the recording proxy was not tried on Harbor Hub, use plain or netlog"
+    [[ "$AGENT" == claude-code || "$AGENT" == oracle ]] \
+      || die "AGENT=$AGENT was not tried on Harbor Hub, use claude-code or oracle"
+  fi
+  [ -z "$HUB_ORG" ] || [ "$ENV_TYPE" = hub ] || die "HUB_ORG needs ENV_TYPE=hub"
   case "$AGENT_NETWORK" in ''|allowlist) ;; *) die "unknown AGENT_NETWORK: $AGENT_NETWORK (allowlist or empty)";; esac
   [[ "$AGENT_HOURS" =~ ^([0-9]+\.?[0-9]*|\.[0-9]+)$ ]] && [[ "$AGENT_HOURS" =~ [1-9] ]] \
     || die "AGENT_HOURS must be a positive number, got: $AGENT_HOURS"
@@ -224,8 +249,9 @@ run_tasks() {
 run_task() {
   local task="$1" succeeded_dir="$2"
   local recording_folder="$RECORDING${LABEL:+-$LABEL}"
-  local run_id
-  run_id="$task/$recording_folder/$(date +%Y%m%d-%H%M%S)"
+  local started_at run_id
+  started_at="$(date +%Y%m%d-%H%M%S)"
+  run_id="$task/$recording_folder/$started_at"
   local run_dir="$WORK/runs/$run_id"
   mkdir -p "$(dirname "$run_dir")"
   mkdir "$run_dir"
@@ -237,9 +263,13 @@ run_task() {
   if [ "$RECORDING" != plain ]; then
     local compose_files compose_file
     compose_files="$(compose_files_for "$restricted")"
-    for compose_file in $compose_files; do
-      compose_options+=(--extra-docker-compose "$HERE/compose/$compose_file")
-    done
+    if [ "$ENV_TYPE" = hub ]; then
+      write_task_compose_file "$run_dir/task" $compose_files
+    else
+      for compose_file in $compose_files; do
+        compose_options+=(--extra-docker-compose "$HERE/compose/$compose_file")
+      done
+    fi
     compose_options+=(-c "$HERE/compose/job-artifacts.json")
   fi
   local -a agent_options=(-a "$AGENT")
@@ -250,15 +280,27 @@ run_task() {
   for allowed_host in "${ALLOWED_HOSTS[@]}"; do agent_options+=(--allow-agent-host "$allowed_host"); done
 
   echo "[$(date +%H:%M:%S)] start  $run_id"
+  local -a harbor_options=(
+    -p "$run_dir/task" "${agent_options[@]}" "${compose_options[@]}"
+    --agent-timeout-multiplier "$multiplier"
+  )
+  # It goes to the run option harbor_exit_status. On Harbor Hub it is the 0 or 1
+  # that run_hub_job returns.
   local harbor_status=0
-  harbor run -p "$run_dir/task" "${agent_options[@]}" -e "$ENV_TYPE" "${compose_options[@]}" \
-    --agent-timeout-multiplier "$multiplier" -o "$run_dir" --job-name harbor \
-    > "$run_dir/harbor.log" 2>&1 || harbor_status=$?
+  if [ "$ENV_TYPE" = hub ]; then
+    run_hub_job "$run_dir" "$task--$recording_folder--$AGENT--$started_at" "${harbor_options[@]}" \
+      || harbor_status=$?
+  else
+    harbor run "${harbor_options[@]}" -e "$ENV_TYPE" -o "$run_dir" --job-name harbor \
+      > "$run_dir/harbor.log" 2>&1 || harbor_status=$?
+  fi
   echo "[$(date +%H:%M:%S)] finish $run_id, harbor exit status $harbor_status"
 
   local -a trial_dirs=("$run_dir"/harbor/*/)
   if [ ! -d "${trial_dirs[0]}" ]; then
-    echo "  no trial folder in $run_dir/harbor, see $run_dir/harbor.log" >&2
+    local see_also=""
+    if [ "$ENV_TYPE" = hub ]; then see_also=" and $run_dir/hub_job_status"; fi
+    echo "  no trial folder in $run_dir/harbor, see $run_dir/harbor.log$see_also" >&2
     return 1
   fi
   local -a run_options=(
@@ -269,6 +311,13 @@ run_task() {
     "instruction_note=${INSTRUCTION_NOTE##*/}"
     "harbor_exit_status=$harbor_status"
   )
+  if [ "$ENV_TYPE" = hub ]; then
+    run_options+=(
+      "hub_job_id=$(cat "$run_dir/hub_job_id" 2>/dev/null || true)"
+      "hub_job_status=$(cat "$run_dir/hub_job_status" 2>/dev/null || true)"
+      "hub_org=$HUB_ORG"
+    )
+  fi
   local -a summary_arguments=() run_option
   for run_option in "${run_options[@]}"; do summary_arguments+=(--run-option "$run_option"); done
   "${PYTHON[@]}" "$HERE/summarize.py" "${trial_dirs[0]}" "$run_dir/netlog-summary" "${summary_arguments[@]}"
@@ -278,9 +327,9 @@ run_task() {
 }
 
 # Copy a task and apply AGENT_NETWORK, AGENT_NETWORK_ALLOWED_HOSTS and
-# INSTRUCTION_NOTE to the copy. On
-# Modal the recorder sources go along, since the build- files build the images
-# from /harbor/environment/_netlog, where Harbor uploads <task>/environment.
+# INSTRUCTION_NOTE to the copy. On Modal and Harbor Hub the recorder sources go
+# along, since the build- files build the images from
+# /harbor/environment/_netlog, where Harbor uploads <task>/environment.
 copy_task() {
   local source_dir="$1" task_dir="$2"
   cp -R "$source_dir" "$task_dir"
@@ -291,7 +340,7 @@ copy_task() {
   if [ -n "$INSTRUCTION_NOTE" ]; then
     { echo; cat "$INSTRUCTION_NOTE"; } >> "$task_dir/instruction.md"
   fi
-  if [ "$ENV_TYPE" = modal ] && [ "$RECORDING" != plain ]; then
+  if [ "$ENV_TYPE" != docker ] && [ "$RECORDING" != plain ]; then
     mkdir "$task_dir/environment/_netlog"
     cp -R "$HERE/connlog" "$HERE/zeek" "$HERE/proxy" "$task_dir/environment/_netlog/"
   fi
@@ -328,17 +377,140 @@ print("yes" if restricted else "no", multiplier)
 # Print the compose files of the recording, one per line, in the order Harbor needs.
 # On local Docker a task where some phase restricts the network gets Harbor's
 # egress sidecar, whose network namespace the recorders join without the
-# -main-network files.
+# -main-network files. Modal and Harbor Hub build the images from the build- files.
 compose_files_for() {
   local restricted="$1"
   [ "$ENV_TYPE" = docker ] || restricted=no
   echo netlog.yaml
   [ "$restricted" = yes ] || echo netlog-main-network.yaml
-  [ "$ENV_TYPE" != modal ] || echo build-netlog.yaml
+  [ "$ENV_TYPE" = docker ] || echo build-netlog.yaml
   [ "$RECORDING" = proxy ] || return 0
   echo proxy.yaml
   [ "$restricted" = yes ] || echo proxy-main-network.yaml
-  [ "$ENV_TYPE" != modal ] || echo build-proxy.yaml
+  [ "$ENV_TYPE" = docker ] || echo build-proxy.yaml
+}
+
+# Merge the task's own environment/docker-compose.yaml, if it has one, and the
+# given files of netlog/compose into that file of the task copy. Harbor Hub
+# refuses extra compose files but merges a task's own file at their place.
+write_task_compose_file() {
+  local task_dir="$1"; shift
+  local task_compose_file="$task_dir/environment/docker-compose.yaml"
+  local -a compose_paths=()
+  [ ! -f "$task_compose_file" ] || compose_paths+=("$task_compose_file")
+  local compose_file
+  for compose_file in "$@"; do compose_paths+=("$HERE/compose/$compose_file"); done
+  "${PYTHON[@]}" "$HERE/merge_compose_files.py" "$task_compose_file" "${compose_paths[@]}"
+}
+
+# Launch one trial as a Harbor Hub job with the given options of `harbor run`,
+# wait until the job ends and download it into <run_dir>/harbor/, where a local
+# run leaves its trial folder. Harbor's output goes to <run_dir>/harbor.log, the
+# job id to <run_dir>/hub_job_id, so that a job can be downloaded by hand when
+# this script stops early, and the final status of the job to
+# <run_dir>/hub_job_status. Return 1 when the job could not be launched,
+# followed or downloaded, or ended in another status than completed.
+# Every step checks its own status, since a caller's || turns off errexit here.
+run_hub_job() {
+  local run_dir="$1" job_name="$2"; shift 2
+  local -a hub_options=()
+  if [ "$AGENT" = claude-code ]; then
+    # Only the name of the variable is passed. Harbor reads its value.
+    hub_options+=(--one-off-secret CLAUDE_CODE_OAUTH_TOKEN --credential-mode direct)
+  fi
+  if [ -n "$HUB_ORG" ]; then hub_options+=(--org "$HUB_ORG"); fi
+  harbor run "$@" "${hub_options[@]}" --job-name "$job_name" --launch -y \
+    > "$run_dir/harbor.log" 2>&1 || return 1
+  local job_id
+  job_id="$(hub_job_id_of "$run_dir/harbor.log")" || {
+    echo "  no line 'Launched job <id>' in $run_dir/harbor.log" >&2
+    return 1
+  }
+  echo "$job_id" > "$run_dir/hub_job_id" || return 1
+  local job_status
+  job_status="$(wait_for_hub_job "$job_id" "$run_dir/harbor.log")" || {
+    print_hub_download_command "$job_id" "$run_dir"
+    return 1
+  }
+  echo "$job_status" > "$run_dir/hub_job_status" || return 1
+  # The Hub names the downloaded job folder, so it goes to a folder of its own.
+  harbor hub job download "$job_id" -o "$run_dir/hub-download" >> "$run_dir/harbor.log" 2>&1 || {
+    echo "  could not download Hub job $job_id, see $run_dir/harbor.log" >&2
+    print_hub_download_command "$job_id" "$run_dir"
+    return 1
+  }
+  local -a downloaded_paths
+  shopt -s nullglob
+  downloaded_paths=("$run_dir"/hub-download/*)
+  shopt -u nullglob
+  if [ "${#downloaded_paths[@]}" -ne 1 ] || [ ! -d "${downloaded_paths[0]}" ]; then
+    echo "  expected one job folder in $run_dir/hub-download, found ${#downloaded_paths[@]} entries" >&2
+    return 1
+  fi
+  mv "${downloaded_paths[0]}" "$run_dir/harbor" || return 1
+  rmdir "$run_dir/hub-download" || true
+  [ "$job_status" = completed ]
+}
+
+# Print to stderr the command that fetches a Hub job by hand, quoted so that it
+# can be pasted.
+print_hub_download_command() {
+  local job_id="$1" run_dir="$2"
+  echo "  Fetch it with" >&2
+  printf '    harbor hub job download %q -o %q\n' "$job_id" "$run_dir/hub-download" >&2
+}
+
+# Print the job id of the line `Launched job <id> (<job name>)` that
+# `harbor run --launch` writes, and fail when the log has none.
+hub_job_id_of() {
+  local job_id
+  job_id="$(sed -n 's/.*Launched job \([0-9A-Za-z-]*\).*/\1/p' "$1" | head -n 1)"
+  [ -n "$job_id" ] || return 1
+  echo "$job_id"
+}
+
+# Ask `harbor hub job status --json` every HUB_POLL_SECONDS until its `status`
+# is final, and print that status. The answer of harbor goes to the log file when
+# the ask fails or gives no status of pending, running, completed, failed and
+# canceled. Fail, with the reason on stderr, after
+# MAX_FAILED_HUB_STATUS_CALLS_IN_A_ROW failed asks in a row, or at once on an
+# answer without a known status.
+wait_for_hub_job() {
+  local job_id="$1" log_file="$2" status_text job_status failed_status_calls_in_a_row=0
+  while true; do
+    # Harbor prints its errors on stdout too, and only the JSON on success.
+    if ! status_text="$(harbor hub job status --json "$job_id" 2>> "$log_file")"; then
+      log_hub_status_answer "$log_file" "$job_id" failed "$status_text"
+      failed_status_calls_in_a_row=$((failed_status_calls_in_a_row + 1))
+      if [ "$failed_status_calls_in_a_row" -ge "$MAX_FAILED_HUB_STATUS_CALLS_IN_A_ROW" ]; then
+        echo "  gave up asking for the status of Hub job $job_id after $failed_status_calls_in_a_row failed asks in a row, see $log_file. The job may still run." >&2
+        return 1
+      fi
+      sleep "$HUB_POLL_SECONDS"
+      continue
+    fi
+    failed_status_calls_in_a_row=0
+    job_status="$("${PYTHON[@]}" -c 'import json, sys; print(json.load(sys.stdin).get("status", ""))' <<< "$status_text" 2>/dev/null || true)"
+    case "$job_status" in
+      pending|running) sleep "$HUB_POLL_SECONDS" ;;
+      completed|failed|canceled) echo "$job_status"; return 0 ;;
+      *)
+        log_hub_status_answer "$log_file" "$job_id" "gave no known status" "$status_text"
+        echo "  Hub job $job_id gave no known status, see $log_file" >&2
+        return 1
+        ;;
+    esac
+  done
+}
+
+# Append an answer of `harbor hub job status` to the log file, under a line with
+# the time, the command and what went wrong.
+log_hub_status_answer() {
+  local log_file="$1" job_id="$2" problem="$3" status_text="$4"
+  {
+    echo "[$(date +%H:%M:%S)] harbor hub job status --json $job_id $problem:"
+    echo "$status_text"
+  } >> "$log_file"
 }
 
 # Fail when run.json shows an exception, an unreadable result.json or a
